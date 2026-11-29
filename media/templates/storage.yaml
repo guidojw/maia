@@ -11,3 +11,17 @@ spec:
   resources:
     requests:
       storage: {{ .Values.media.size }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: media-config
+spec:
+  accessModes:
+  - ReadWriteOnce
+  {{- with .Values.media.config.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.media.config.size }}
