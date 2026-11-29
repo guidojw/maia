@@ -1,0 +1,27 @@
+---
+# Mount point of the boot partition (FAT) of the freshly flashed disk. Set this, see the README.
+rpi_seed_dir: ""
+
+rpi_seed_timezone: Europe/Amsterdam
+
+# Country of the Wi-Fi regulatory domain, two capital letters, added to the kernel command line. Without a country the image
+# prints a warning about the blocked Wi-Fi at every login.
+rpi_seed_wifi_country: NL
+
+# Host name of the Raspberry Pi. Set this, see the README.
+rpi_seed_hostname: ""
+
+# User that is created, and the public SSH keys that can log in as that user (password login is off). Set both, see the README.
+rpi_seed_user: ""
+rpi_seed_ssh_public_keys: []
+
+# Temporary password of the user. Sudo asks for it, so it is required. It stays in the seed on the boot partition, and cloud-init
+# keeps a copy on the disk, so change it with `passwd` after the first login.
+rpi_seed_initial_password: ""
+
+# Temporary password of root, handled like the one of the user, change it with `passwd` after the first login. It is the login of
+# the Proxmox web UI, so it is required.
+rpi_seed_root_initial_password: ""
+
+# Text of /etc/motd, left alone when empty.
+rpi_seed_motd: ""

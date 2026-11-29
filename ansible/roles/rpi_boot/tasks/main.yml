@@ -1,0 +1,62 @@
+---
+- name: Find the 4 KiB kernel and its initramfs
+  ansible.builtin.stat:
+    path: "/boot/firmware/{{ item }}"
+  loop:
+    - kernel8.img
+    - initramfs8
+  register: rpi_boot_files
+
+- name: Check the kernel files exist
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: "{{ item.item }} is missing in /boot/firmware, the Raspberry Pi does not boot without it."
+    quiet: true
+  loop: "{{ rpi_boot_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# Without this section the lines end up in the last section of the file, which may be for another board.
+- name: Find the [all] section of config.txt
+  ansible.builtin.command: grep -qx '\[all\]' /boot/firmware/config.txt
+  changed_when: false
+  check_mode: false
+
+# Ansible's own backup names contain colons, which the FAT partition does not allow.
+- name: Keep a copy of the original boot files
+  ansible.builtin.command: cp /boot/firmware/{{ item }} /boot/firmware/{{ item }}.orig
+  args:
+    creates: /boot/firmware/{{ item }}.orig
+  loop:
+    - config.txt
+    - cmdline.txt
+
+# The default kernel of the Raspberry Pi 5 uses 16 KiB pages, and PXVIRT needs 4 KiB pages.
+- name: Boot the 4 KiB kernel
+  ansible.builtin.lineinfile:
+    path: /boot/firmware/config.txt
+    regexp: '^kernel='
+    insertafter: '^\[all\]$'
+    line: kernel=kernel8.img
+  notify: Reboot required
+
+# A USB SSD stalled and disconnected under writes with the default current limit of the USB ports.
+- name: Raise the current limit of the USB ports
+  ansible.builtin.lineinfile:
+    path: /boot/firmware/config.txt
+    regexp: '^usb_max_current_enable='
+    insertafter: '^\[all\]$'
+    line: usb_max_current_enable=1
+  notify: Reboot required
+
+- name: Enable the memory controller of the cgroups
+  ansible.builtin.lineinfile:
+    path: /boot/firmware/cmdline.txt
+    regexp: '^(?!.*\b{{ item }}\b)(.*\S)\s*$'
+    line: '\1 {{ item }}'
+    backrefs: true
+  loop:
+    - cgroup_enable=cpuset
+    - cgroup_enable=memory
+    - cgroup_memory=1
+  notify: Reboot required

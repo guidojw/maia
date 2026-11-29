@@ -1,0 +1,24 @@
+---
+- name: Install the signing key of the PXVIRT repository
+  ansible.builtin.get_url:
+    url: https://mirrors.lierfang.com/pxcloud/lierfang.gpg
+    dest: /etc/apt/keyrings/pxvirt.gpg
+    owner: root
+    group: root
+    mode: "0644"
+  register: pxvirt_repository_key
+
+# pve-manager ships this file with the bookworm suite and keeps ours, as the apt module runs dpkg with --force-confold.
+- name: Add the PXVIRT repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/pxvirt-sources.list
+    content: "deb [arch=arm64 signed-by=/etc/apt/keyrings/pxvirt.gpg] https://mirrors.lierfang.com/pxcloud/pxvirt {{ ansible_facts['distribution_release'] }} main\n"
+    owner: root
+    group: root
+    mode: "0644"
+  register: pxvirt_repository
+
+- name: Refresh the package lists
+  ansible.builtin.apt:
+    update_cache: true
+  when: pxvirt_repository is changed or pxvirt_repository_key is changed

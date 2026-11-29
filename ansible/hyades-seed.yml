@@ -1,0 +1,7 @@
+---
+- name: Write the cloud-init seed of the Raspberry Pi
+  hosts: hyades
+  connection: local
+  gather_facts: false
+  roles:
+    - role: rpi_cloud_init_seed

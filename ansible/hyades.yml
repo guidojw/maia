@@ -1,0 +1,21 @@
+---
+- name: Set the boot configuration of the Raspberry Pi
+  hosts: hyades
+  become: true
+  tags: boot
+  roles:
+    - role: rpi_boot
+
+- name: Set the static address of the Raspberry Pi
+  hosts: hyades
+  become: true
+  tags: network
+  roles:
+    - role: pxvirt_network
+
+- name: Install PXVIRT on the Raspberry Pi
+  hosts: hyades
+  become: true
+  tags: install
+  roles:
+    - role: pxvirt

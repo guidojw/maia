@@ -18,7 +18,7 @@ ansible-galaxy install -r collections/requirements.txt
 
 # Run playbook
 
-The machines have their own playbooks, `site.yml` sets up the `maia` VM (network, K3s, the optional NVIDIA GPU and the cluster settings). The Proxmox host `pleiades` has its own, see [Proxmox GPU passthrough](#proxmox-gpu-passthrough-optional) and [HBA temperature](#hba-temperature).
+The machines have their own playbooks, `site.yml` sets up the `maia` VM (network, K3s, the optional NVIDIA GPU and the cluster settings). The Proxmox host `pleiades` has its own, see [Proxmox GPU passthrough](#proxmox-gpu-passthrough-optional) and [HBA temperature](#hba-temperature). The Raspberry Pi `hyades` has `hyades.yml`, see [Proxmox on a Raspberry Pi](#proxmox-on-a-raspberry-pi-pxvirt).
 
 Run the playbook with:
 
@@ -28,11 +28,13 @@ ansible-playbook -K site.yml
 
 # Proxmox GPU passthrough (optional)
 
-The `proxmox_gpu_passthrough` role of `pleiades.yml` prepares the Proxmox host to pass an NVIDIA GPU through to a VM, which the [NVIDIA GPU](#nvidia-gpu-optional) step below needs. It is not part of `site.yml`, as it needs a reboot of the host, which stops the cluster VM, and `site.yml` should not need access to the host. Add the host to `inventory/my_cluster/hosts.ini`:
+The `proxmox_gpu_passthrough` role of `pleiades.yml` prepares the Proxmox host to pass an NVIDIA GPU through to a VM, which the [NVIDIA GPU](#nvidia-gpu-optional) step below needs. It is not part of `site.yml`, as it needs a reboot of the host, which stops the cluster VM, and `site.yml` should not need access to the host.
+
+Add the host to `inventory/my_cluster/hosts.ini`:
 
 ```ini
 [pleiades]
-<proxmox host>
+<proxmox host> ansible_user=root
 ```
 
 1. **BIOS:** enable VT-d (Intel) or AMD-Vi, this is not automated.
@@ -50,7 +52,7 @@ The `proxmox_gpu_passthrough` role of `pleiades.yml` prepares the Proxmox host t
      - "10de:yyyy"
    ```
 
-4. **Run:** `ansible-playbook -K pleiades.yml`. The role enables the IOMMU on the kernel command line (`intel_iommu=on` on Intel and `iommu=pt`, GRUB or systemd-boot), loads the VFIO modules, binds the GPU to `vfio-pci` and blacklists the GPU drivers on the host (`proxmox_gpu_blacklist`, by default the NVIDIA ones).
+4. **Run:** `ansible-playbook -k pleiades.yml`. The role enables the IOMMU on the kernel command line (`intel_iommu=on` on Intel and `iommu=pt`, GRUB or systemd-boot), loads the VFIO modules, binds the GPU to `vfio-pci` and blacklists the GPU drivers on the host (`proxmox_gpu_blacklist`, by default the NVIDIA ones).
 5. **Reboot:** reboot the Proxmox host yourself, the role does not do it as it stops all VMs, including the cluster. Then check that `lspci -nnk` lists `Kernel driver in use: vfio-pci` for the GPU.
 6. **VM:** adding the GPU to the VM is not automated. Give the VM the `q35` machine type, turn memory ballooning off, and add the GPU under `Hardware > Add > PCI Device` with `All Functions` and `PCI-Express` ticked. A VM that is already running only gets the GPU after a full stop and start. The tested VM uses SeaBIOS (the default, OVMF is not needed) and an emulated display (`vga: std`). With `vga: serial0`, which cloud-init images often use, the VM did not boot with the GPU attached (the cause has not been established), so keep the emulated display.
 
@@ -87,3 +89,45 @@ sensors mpt3sas-pci-*
 The host kernel has to be 7.3 or newer, the default Proxmox kernel is older and does not have it, so `sensors` shows no HBA until the kernel is upgraded. Set `proxmox_newer_kernel: true` in `inventory/my_cluster/group_vars/pleiades/main.yml` and run `ansible-playbook -K pleiades.yml` to install `proxmox-kernel-7.3` (`proxmox_kernel_package`) from the Proxmox repository. It is in `pve-no-subscription`, which has to be enabled, and is not the default kernel of Proxmox VE 9.2. It is installed next to the current kernel, which stays. The newest installed kernel is the default boot entry, so the host uses it at its next reboot. The role does not reboot, as that stops the VMs.
 
 To try it once, run `proxmox-boot-tool kernel list`, then `proxmox-boot-tool kernel pin <version> --next-boot` with the new version and reboot, so a kernel that does not boot is replaced by the old one at the next power cycle (the option is from memory, check `proxmox-boot-tool help`). A kernel that does not boot or bring up the network needs a monitor and keyboard at the host to pick the old one. Check the running kernel with `uname -r`, `zpool status`, the GPU passthrough and the sensor with `grep -l mpt3sas /sys/class/hwmon/*/name`. To keep the new kernel, `proxmox-boot-tool kernel pin <version>`, to go back `proxmox-boot-tool kernel unpin` after pinning the old version. The driver only registers the sensor when the card reports a temperature. The LSI HBA of this setup does, `sensors` lists its `IOC` (chip) temperature and no board temperature.
+
+# Proxmox on a Raspberry Pi (PXVIRT)
+
+The `hyades.yml` playbook turns a Raspberry Pi 5 with Debian 13 (trixie) on an NVMe drive into a Proxmox host with PXVIRT. Official Proxmox VE 9.2 has an arm64 build, but explicitly does not support the Raspberry Pi, see the [Proxmox roadmap](https://pve.proxmox.com/wiki/Roadmap). PXVIRT is the community fork for arm64 that lists the Pi 5 as supported ([docs](https://docs.pxvirt.lierfang.com/en/README.html)). It is based on Proxmox VE 9.0, so it lags the official release, and it is community software. The install page of PXVIRT only covers Debian 12, the steps for trixie follow it by analogy and are not documented by PXVIRT.
+
+The whole install is reproducible from this repository, in two layers. The first boot of the OS is configured by a cloud-init seed that `hyades-seed.yml` writes to the freshly flashed disk (host name, timezone, keyboard layout, the user with its SSH key and temporary password, SSH on with password login off, optional MOTD and root password). Everything after that is `hyades.yml`. The disk can be flashed again at any time and rebuilt with the steps below. What stays manual is flashing the disk and mounting its boot partition. Secrets (the temporary passwords) come from `inventory/my_cluster`, which is not in git.
+
+Add the Pi to `inventory/my_cluster/hosts.ini`:
+
+```ini
+[hyades]
+<raspberry pi>
+```
+
+Copy the variables of `inventory/sample/group_vars/hyades/main.yml` to `inventory/my_cluster/group_vars/hyades/main.yml` and set them. `rpi_seed_hostname`, `rpi_seed_user` and `rpi_seed_ssh_public_keys` are for the seed. `rpi_seed_initial_password` is required, as sudo asks for the password (see below) and the seed refuses to render without it. It is a temporary password in plain text: it ends up in `user-data` on the boot partition and cloud-init keeps a copy on the disk, so change it with `passwd` after the first login. `rpi_seed_root_initial_password` is required too: a temporary plain-text password for root, which is the login of the Proxmox web UI, that you change with `passwd` after the first login in the same way. The timezone (`rpi_seed_timezone`) and the Wi-Fi country (`rpi_seed_wifi_country`, two capital letters) have their values in [rpi_cloud_init_seed/defaults/main.yml](roles/rpi_cloud_init_seed/defaults/main.yml). The user is created with cloud-init's `user:` form, so it gets the groups of the default user in `cloud.cfg`, including an `lpadmin` group that cloud-init creates as the image does not have it. The seed sets `sudo: ALL=(ALL) ALL`, so sudo asks for the password. Run the Ansible steps with `-K` and the password you changed to after the first login. The seed sets the keyboard layout to `us`. `rpi_seed_motd` is the text of `/etc/motd`. `pxvirt_address` has to be the address the Pi has now, with its prefix length, as the network step makes it static and a different address leaves Ansible without a connection after the reboot. Give the Pi a fixed address on the router too, outside the DHCP pool, as Proxmox does not work with a changing address. `pxvirt_domain` is the domain of the host name, for example `pve` for `hyades.pve`.
+
+## Install the OS
+
+1. **Flash:** write Raspberry Pi OS Lite (64-bit, Debian 13 trixie) to the NVMe drive with Raspberry Pi Imager, for example through a USB adapter. Skip the OS customisation of Imager, the seed replaces it. Imager ejects the disk when it has finished, so unplug the adapter and plug it in again before the next step.
+2. **Seed:** mount the boot partition of the disk (the small FAT one, it holds `cmdline.txt`) and run `ansible-playbook hyades-seed.yml -e rpi_seed_dir=<mount point>`. It writes `user-data`, sets `dtparam=pciex1_gen=3` in `config.txt` so the NVMe drive runs at PCIe Gen 3 from the first boot (the SSH-based steps below only run once the Pi has booted, so it cannot wait for them), adds the Wi-Fi country `rpi_seed_wifi_country` to `cmdline.txt` as `cfg80211.ieee80211_regdom=` (the image prints a warning about blocked Wi-Fi at every login without it), and refuses a directory without `cmdline.txt`, so it does not write to the wrong disk. Raspberry Pi OS Lite reads the seed from this partition on its first boot, as the `NoCloud` datasource of the image is set to `file:///boot/firmware`. The seed only configures the first boot, cloud-init runs it once per disk.
+   In WSL the boot partition is a Windows drive with the label `bootfs`. After you plug the disk in again, Explorer shows it with a drive letter, for example `E:`. WSL does not mount a drive that appears after it started, so mount it by hand, with the letter Windows shows, and check that it lists `cmdline.txt` and `config.txt`:
+
+   ```sh
+   sudo mkdir -p /mnt/e
+   sudo mount -t drvfs E: /mnt/e -o uid=$(id -u),gid=$(id -g)
+   ls /mnt/e
+   ```
+
+   Then run the seed with `-e rpi_seed_dir=/mnt/e`. The `uid` and `gid` options make your user the owner of the files on the drive, without them Ansible cannot write there and fails with `Operation not permitted`. The play runs locally, so it needs no SSH. When it has finished, run `sudo umount /mnt/e` and eject the drive from Windows before you remove it.
+3. **Boot:** unmount the partition, put the disk in the Pi and start it with the network cable plugged in. Try to log in over SSH with your key after a few minutes, at the address the router gave the Pi. SSH only answers once cloud-init has finished the first boot, so if it does not answer yet, wait a little and try again. If it still does not answer, connect a monitor and keyboard to the Pi to see what went wrong. Once you are in, `cloud-init status --long` shows that it finished, and `/var/log/cloud-init.log` shows the errors if it reports any. Change the temporary password with `passwd` (and the one of root with `sudo passwd root`, if you set one).
+
+## Install Proxmox
+
+Run `ansible-playbook -K hyades.yml` to run the three steps in order. The Pi reboots after each step that changed something, and the play waits until it answers over SSH again (ten minutes at most, then the play fails). `ansible_ssh_common_args` in the group variables of `hyades` sets SSH keep-alives, so a connection that drops during a long task fails after about two minutes instead of hanging. The steps are safe to run again, and if the install was cut off, run `sudo dpkg --configure -a` on the Pi first. To run a single step, add its tag, for example `--tags boot`. The steps:
+
+1. **Boot settings** (tag `boot`): The default kernel of the Pi 5 uses 16 KiB memory pages, and the PXVIRT docs say to use the 4 KiB kernel. The role sets `kernel=kernel8.img` in `config.txt`, sets `usb_max_current_enable=1` to raise the current limit of the USB ports (a USB SSD on a 3 A supply stalled and disconnected under writes with the default limit, so check that the supply can carry it, `vcgencmd get_throttled` has to stay `0x0` under load), and adds the cgroup memory parameters to `cmdline.txt`, after checking `kernel8.img` and `initramfs8` exist. After the reboot, check `getconf PAGESIZE` prints `4096`, `uname -r` ends in `rpi-v8`, `ls /dev/kvm` exists and `grep memory /sys/fs/cgroup/cgroup.controllers` prints `memory` (the system uses cgroup v2, where `/proc/cgroups` does not list it). The memory controller is reported to be forced off on the Pi 5 ([pxvirt#213](https://github.com/jiangcuo/pxvirt/issues/213)), if it is missing LXC containers lack memory statistics. If the Pi does not boot, remove the `kernel=` line from `config.txt` on the firmware partition (for example with the NVMe in another machine), or copy `config.txt.orig` over it, the role keeps the original `config.txt` and `cmdline.txt` next to them as `.orig` files.
+2. **Network** (tag `network`): Proxmox needs `ifupdown2` and a bridge, so the role installs the PXVIRT build of `ifupdown2` (the web UI refuses to change the network with the build of Debian, so the repository is added first, see the install step), writes `/etc/network/interfaces` with the VLAN aware bridge `vmbr0` on `eth0` that holds the address, so VMs and containers can be on the LAN, sets `/etc/resolv.conf` and `/etc/hosts` and disables NetworkManager, without stopping it, so the SSH connection of the run stays up. The host switches at the reboot, and a wrong setting locks you out of SSH, so check the address, gateway and DNS in your `group_vars` before you run it. The play then fails after waiting for the Pi, and getting back in needs a console on the Pi or a reflash of the disk. Whether installing `ifupdown2` while NetworkManager runs is safe has not been verified. After the reboot, check `ip -br addr`, `ip route` and `hostname --ip-address` (it must print the address, not `127.0.1.1`).
+3. **Install** (tag `install`): The role refuses to run when the kernel is not the 4 KiB one, NetworkManager still runs or the host name resolves to the loopback. The `pxvirt_repository` role, which the network and the install step both run first, adds the PXVIRT repository, limited to arm64 as a repository without that has been reported to fail ([pxvirt#202](https://github.com/jiangcuo/pxvirt/issues/202)). It writes the repository to `/etc/apt/sources.list.d/pxvirt-sources.list`, the file that `pve-manager` ships with the bookworm suite, so the Pi has the repository only once and with the right suite. The install keeps this file, as the apt module keeps changed configuration files. The role then simulates the install first. It stops when the simulation removes the kernel or the boot packages, or installs a Proxmox kernel, as it is not known whether `proxmox-ve` brings a kernel on the Pi. It then installs Proxmox VE. The signing key of the repository is downloaded without a fingerprint check, so compare it with the one in the PXVIRT docs.
+
+Then open `https://<address>:8006` and log in with the realm `Linux PAM` as `root`, with the password from `rpi_seed_root_initial_password`. The network step owns `/etc/network/interfaces`, so network changes belong in [interfaces.j2](roles/pxvirt_network/templates/interfaces.j2): a rerun of the network step writes the file again and a change made in the web UI is lost, and a rerun only reboots when the file differs. Run it with `--check --diff` first to see the change.
+
+Arm64 VMs need UEFI (OVMF) with an EFI disk, SCSI or NVMe disks, CPU type `host`, and an aarch64 ISO, see the [PXVIRT guest docs](https://docs.pxvirt.lierfang.com/en/setup/Linux-on-port.html). Everything is on the root filesystem of the NVMe drive, the default `local` storage is `/var/lib/vz`, so use qcow2 for snapshots.

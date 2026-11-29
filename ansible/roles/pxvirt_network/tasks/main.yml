@@ -1,0 +1,75 @@
+---
+- name: Check the network settings
+  ansible.builtin.assert:
+    that:
+      - pxvirt_address | length > 0
+      - pxvirt_gateway | length > 0
+      - pxvirt_dns | length > 0
+      - pxvirt_domain | length > 0
+    fail_msg: Set pxvirt_address, pxvirt_gateway, pxvirt_dns and pxvirt_domain, see the README.
+    quiet: true
+
+# A different address leaves Ansible without a connection to the host after the reboot.
+- name: Check the address is the current address of the host
+  ansible.builtin.assert:
+    that: pxvirt_address.split('/')[0] == ansible_facts['default_ipv4']['address']
+    fail_msg: pxvirt_address has to be the address the host has now ({{ ansible_facts['default_ipv4']['address'] }}), see the README.
+    quiet: true
+
+- name: Install ifupdown2
+  ansible.builtin.apt:
+    name: ifupdown2
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Remove the interfaces file proposed by ifupdown2
+  ansible.builtin.file:
+    path: /etc/network/interfaces.new
+    state: absent
+
+- name: Deploy the static address configuration
+  ansible.builtin.template:
+    src: interfaces.j2
+    dest: /etc/network/interfaces
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reboot required
+
+# NetworkManager writes this file now, and ifupdown2 does not write it.
+- name: Set the DNS servers
+  ansible.builtin.copy:
+    dest: /etc/resolv.conf
+    content: "{% for server in pxvirt_dns %}nameserver {{ server }}\n{% endfor %}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reboot required
+
+- name: Remove the loopback entry of the host name
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.1\.1\s'
+    state: absent
+  notify: Reboot required
+
+- name: Resolve the host name to the address of the host
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^{{ pxvirt_address.split("/")[0] | regex_escape }}\s'
+    line: "{{ pxvirt_address.split('/')[0] }} {{ ansible_facts['hostname'] }}.{{ pxvirt_domain }} {{ ansible_facts['hostname'] }}"
+  notify: Reboot required
+
+# Not stopped, as that cuts the connection of this run. The host switches at the reboot.
+- name: Disable NetworkManager
+  ansible.builtin.systemd:
+    name: NetworkManager
+    enabled: false
+  notify: Reboot required
+
+- name: Enable the ifupdown2 network service
+  ansible.builtin.systemd:
+    name: networking
+    enabled: true
+  ignore_errors: "{{ ansible_check_mode }}"
+  notify: Reboot required
