@@ -43,6 +43,8 @@
           storage: ssd
           ssd: true
           reclaimPolicy: Retain
+          extraParameters:
+            backup: "true"
         - name: bulk
           storage: bulk
           extraParameters:
