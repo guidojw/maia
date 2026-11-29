@@ -29,6 +29,13 @@ Now you can get a kubeconfig for continuous deployment (i.e. GitHub Actions) by 
 This wil output the kubeconfig to file `github-actions` in the project root.
 If necessary, change the IP address in the cluster server config to an external domain/IP and then save it in a GitHub Actions secret.
 
+## Storage
+
+The volumes come from two kinds of StorageClass, both installed by the Ansible role `k3s_post`.
+
+- **Proxmox CSI** (`ssd`, `ssd-retain`, `bulk`, `bulk-retain`): every volume is a disk of the `maia` VM on Proxmox. The classes with `-retain` keep the disk when the claim is deleted, `ssd` is the default class. At most 29 volumes can be attached to the VM at the same time (SCSI slots 1 to 29, a limit of the driver), the node label `csi.proxmox.sinextra.dev/max-volume-attachments` allows that many and the role restarts the CSI node plugin when it sets it, the driver reads the label when it starts.
+- **local-path** (`local-path`): a volume is a directory under `/opt/local-path-provisioner` on the node's disk, so it uses no SCSI slot. It is removed with its claim, it can only be used on that node, its size is not enforced (a volume can fill the disk of the node) and it can't really be expanded. Use it for data you can lose. The role installs the provisioner with its own Helm chart and keeps `--disable local-storage` in the k3s arguments, as the k3s one would make its own class the default class. The class is not the default, so a claim without a class still gets `ssd`.
+
 ## Backing up volumes
 
 The disks of the volumes of the `ssd-retain` StorageClass are disks of the `maia` VM on Proxmox (`vm-9999-pvc-<id>`), so Proxmox backs them up with the VM when their `backup` option is on. The driver's default is off, as restoring a VM with such disks is not straightforward, see below. It is on for the volumes of `ssd-retain` that hold databases and the configuration of the apps, and off for `ssd`, `bulk` and `bulk-retain`, and for the SeaweedFS ssd volume (`data-seaweedfs-volume-ssd-0`): it is the fast tier of the object storage, so bulk data like the rest of SeaweedFS, and only in `ssd-retain` because of the disk type. Turn it off for a volume like that with the script below. Only the disks that are attached to the VM at the time of the backup are in it, a disk is attached while a pod uses the volume.

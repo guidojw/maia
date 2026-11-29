@@ -20,10 +20,24 @@
   vars:
     ansible_python_interpreter: "{{ venv.virtualenv }}/bin/python"
 
+- name: Allow 29 attached volumes on the node
+  kubernetes.core.k8s:
+    state: patched
+    kind: Node
+    name: "{{ ansible_facts['hostname'] }}"
+    definition:
+      metadata:
+        labels:
+          csi.proxmox.sinextra.dev/max-volume-attachments: "29"
+  register: csi_max_volume_attachments
+  vars:
+    ansible_python_interpreter: "{{ venv.virtualenv }}/bin/python"
+
 - name: Deploy Proxmox CSI Plugin Helm chart
   kubernetes.core.helm:
     name: proxmox-csi-plugin
     chart_ref: oci://ghcr.io/sergelogvinov/charts/proxmox-csi-plugin
+    chart_version: 0.5.13
     release_namespace: csi-proxmox
     values:
       config:
@@ -58,3 +72,20 @@
   # \nstderr: Error: unknown flag: --all\n"
   retries: 1
   delay: 5
+
+# The plugin reads the label when it registers with the kubelet, so it has to restart to use a new value.
+- name: Restart the Proxmox CSI node plugin to read the volume limit
+  kubernetes.core.k8s:
+    state: patched
+    kind: DaemonSet
+    name: proxmox-csi-plugin-node
+    namespace: csi-proxmox
+    definition:
+      spec:
+        template:
+          metadata:
+            annotations:
+              kubectl.kubernetes.io/restartedAt: "{{ now(utc=true).isoformat() }}"
+  when: csi_max_volume_attachments is changed
+  vars:
+    ansible_python_interpreter: "{{ venv.virtualenv }}/bin/python"

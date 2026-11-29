@@ -102,6 +102,7 @@ kubectl rollout restart -n crowdsec daemonset/crowdsec-agent
   The journal mount lets the agent read all units, the acquisition only processes `ssh.service`.
   Check it with `kubectl exec -n crowdsec ds/crowdsec-agent -- cscli metrics show acquisition`.
 - The LAPI runs with all capabilities dropped.
+- The LAPI keeps its data (the database with the registered machines and bouncers) and its config on volumes of the `local-path` StorageClass, which are directories on the node's disk (see the [Kubernetes README](../kubernetes/README.md) for the class). They are not backed up per volume and are lost with the node's disk. The bouncer key and the Console enrollment are registered again from the secret when the LAPI starts.
 - Check that the bouncer is registered, that logs are being parsed and that the bouncer syncs to the router with:
 
   ```sh
