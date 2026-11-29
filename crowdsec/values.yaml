@@ -480,7 +480,7 @@ engine:
       # Persistent volume for data folder. Stores e.g. registered bouncer api keys
       data:
         ## @param lapi.persistentVolume.data.storageClassName [string] StorageClass name for the data PVC
-        storageClassName: ssd
+        storageClassName: local-path
       config:
         ## @param lapi.persistentVolume.config.storageClassName [string] StorageClass name for the config PVC
-        storageClassName: ssd
+        storageClassName: local-path

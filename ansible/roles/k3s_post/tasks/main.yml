@@ -8,6 +8,9 @@
 - name: Install Proxmox CSI Plugin
   include_tasks: install_proxmox_csi_plugin.yml
 
+- name: Install local-path-provisioner
+  include_tasks: install_local_path_provisioner.yml
+
 - name: Harden kube-vip
   include_tasks: harden_kube_vip.yml
 

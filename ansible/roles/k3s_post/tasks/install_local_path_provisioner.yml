@@ -1,0 +1,59 @@
+---
+- name: Create namespace local-path-storage
+  kubernetes.core.k8s:
+    name: local-path-storage
+    api_version: v1
+    kind: Namespace
+    state: present
+  vars:
+    ansible_python_interpreter: "{{ venv.virtualenv }}/bin/python"
+
+# The helper pods of the provisioner mount a host path.
+- name: Add pod-security label to namespace local-path-storage
+  kubernetes.core.k8s:
+    state: patched
+    kind: Namespace
+    name: local-path-storage
+    definition:
+      metadata:
+        labels:
+          pod-security.kubernetes.io/enforce: privileged
+  vars:
+    ansible_python_interpreter: "{{ venv.virtualenv }}/bin/python"
+
+# The k3s one is disabled (--disable local-storage), as it makes its own local-path class the default one.
+- name: Deploy local-path-provisioner Helm chart
+  kubernetes.core.helm:
+    name: local-path-provisioner
+    chart_ref: local-path-provisioner
+    chart_repo_url: https://charts.containeroo.ch
+    chart_version: 0.0.38
+    release_namespace: local-path-storage
+    values:
+      fullnameOverride: local-path-provisioner
+      helperImage:
+        tag: 1.37.0
+      storageClass:
+        name: local-path
+        defaultClass: false
+      podSecurityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 128Mi
+      helperPod:
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 64Mi
