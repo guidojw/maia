@@ -1,0 +1,9 @@
+---
+# Version of proxmox-backup-server and its docs. Empty installs the newest of the repository, 4.2.0-1 needs proxmox-termproxy 2.0.3 and proxmox-widget-toolkit 5.1.1, which the repository does not have.
+pbs_version: "4.0.6-2"
+# Name of the datastore. Empty skips the datastore, create it in the web UI.
+pbs_datastore_name: ""
+# Name of the empty disk, without /dev/, that the datastore is created on. The role formats it.
+pbs_datastore_disk: ""
+# Users with the Admin role on the whole datastore tree, for example ["guido@pam"]. The user has to exist on the host.
+pbs_admin_users: []

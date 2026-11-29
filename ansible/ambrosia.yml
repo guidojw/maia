@@ -1,0 +1,6 @@
+---
+- name: Install Proxmox Backup Server
+  hosts: ambrosia
+  become: true
+  roles:
+    - role: pbs

@@ -1,0 +1,132 @@
+---
+- name: Check the host is Debian 13 on arm64
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['architecture'] == 'aarch64'
+      - ansible_facts['distribution'] == 'Debian'
+      - ansible_facts['distribution_major_version'] == '13'
+    fail_msg: The Lierfang repository has its arm64 Proxmox Backup Server build for Debian 13 (trixie).
+    quiet: true
+
+- name: Check the host name is set
+  ansible.builtin.assert:
+    that: ansible_facts['hostname'] != 'localhost'
+    fail_msg: The host name is still localhost, set it with hostnamectl set-hostname and add it to /etc/hosts first, see the README.
+    quiet: true
+
+- name: Check the datastore settings belong together
+  ansible.builtin.assert:
+    that: (pbs_datastore_name | length > 0) == (pbs_datastore_disk | length > 0)
+    fail_msg: Set both pbs_datastore_name and pbs_datastore_disk, or neither.
+    quiet: true
+
+- name: Create the directory of the apt keys
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the signing key of the Lierfang repository
+  ansible.builtin.get_url:
+    url: https://mirrors.lierfang.com/pxcloud/lierfang.gpg
+    dest: /etc/apt/keyrings/lierfang.gpg
+    owner: root
+    group: root
+    mode: "0644"
+  register: pbs_repository_key
+
+- name: Add the Lierfang Proxmox Backup Server repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/pbs.list
+    content: "deb [arch=arm64 signed-by=/etc/apt/keyrings/lierfang.gpg] https://mirrors.lierfang.com/pxcloud/pbs {{ ansible_facts['distribution_release'] }} main\n"
+    owner: root
+    group: root
+    mode: "0644"
+  register: pbs_repository
+
+- name: Refresh the package lists
+  ansible.builtin.apt:
+    update_cache: true
+  when: pbs_repository is changed or pbs_repository_key is changed
+
+# proxmox-backup-server depends on a mail transport agent, local only keeps postfix off the network.
+- name: Set postfix to deliver local mail only
+  ansible.builtin.debconf:
+    name: postfix
+    question: postfix/main_mailer_type
+    value: Local only
+    vtype: select
+
+- name: Install Proxmox Backup Server
+  ansible.builtin.apt:
+    name: "{{ ['proxmox-backup-server', 'proxmox-backup-docs'] | map('regex_replace', '$', ('=' ~ pbs_version) if pbs_version | length > 0 else '') | list }}"
+
+- name: Start the Proxmox Backup Server services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - proxmox-backup
+    - proxmox-backup-proxy
+
+- name: Read the datastores
+  ansible.builtin.command: proxmox-backup-manager datastore list --output-format json
+  register: pbs_datastores
+  changed_when: false
+  check_mode: false
+
+- name: Read the file systems on the datastore disk
+  ansible.builtin.command: lsblk --noheadings --output FSTYPE,MOUNTPOINT /dev/{{ pbs_datastore_disk }}
+  register: pbs_datastore_disk_usage
+  changed_when: false
+  check_mode: false
+  when:
+    - pbs_datastore_name | length > 0
+    - pbs_datastore_name not in (pbs_datastores.stdout | from_json | map(attribute='name') | list)
+
+- name: Check the datastore disk is empty
+  ansible.builtin.assert:
+    that: pbs_datastore_disk_usage.stdout | trim | length == 0
+    fail_msg: /dev/{{ pbs_datastore_disk }} has a file system or a partition, the role only formats an empty disk.
+    quiet: true
+  when: pbs_datastore_disk_usage is not skipped
+
+# This formats the disk with ext4, mounts it under /mnt/datastore and adds the datastore.
+- name: Create the datastore on the disk
+  ansible.builtin.command: >-
+    proxmox-backup-manager disk fs create {{ pbs_datastore_name }}
+    --disk {{ pbs_datastore_disk }} --filesystem ext4 --add-datastore true
+  when: pbs_datastore_disk_usage is not skipped
+  changed_when: true
+
+- name: Read the users of Proxmox Backup Server
+  ansible.builtin.command: proxmox-backup-manager user list --output-format json
+  register: pbs_users
+  changed_when: false
+  check_mode: false
+  when: pbs_admin_users | length > 0
+
+- name: Create the admin users
+  ansible.builtin.command: proxmox-backup-manager user create {{ item }}
+  loop: "{{ pbs_admin_users | difference(pbs_users.stdout | from_json | map(attribute='userid') | list) }}"
+  when: pbs_users is not skipped
+  changed_when: true
+
+- name: Read the permissions of Proxmox Backup Server
+  ansible.builtin.command: proxmox-backup-manager acl list --output-format json
+  register: pbs_acls
+  changed_when: false
+  check_mode: false
+  when: pbs_admin_users | length > 0
+
+- name: Give the admin users the Admin role
+  ansible.builtin.command: proxmox-backup-manager acl update / Admin --auth-id {{ item }}
+  loop: >-
+    {{ pbs_admin_users | difference(pbs_acls.stdout | from_json
+    | selectattr('path', 'equalto', '/') | selectattr('roleid', 'equalto', 'Admin')
+    | map(attribute='ugid') | list) }}
+  when: pbs_acls is not skipped
+  changed_when: true
