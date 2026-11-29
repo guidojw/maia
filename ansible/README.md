@@ -18,7 +18,7 @@ ansible-galaxy install -r collections/requirements.txt
 
 # Run playbook
 
-The machines have their own playbooks, `site.yml` sets up the `maia` VM (network, K3s, the optional NVIDIA GPU and the cluster settings). The Proxmox host `pleiades` has its own, see [Proxmox GPU passthrough](#proxmox-gpu-passthrough-optional) and [HBA temperature](#hba-temperature). The Raspberry Pi `hyades` has `hyades.yml`, see [Proxmox on a Raspberry Pi](#proxmox-on-a-raspberry-pi-pxvirt).
+The machines have their own playbooks, `site.yml` sets up the `maia` VM (network, K3s, the optional NVIDIA GPU and the cluster settings). The Proxmox host `pleiades` has its own, see [Proxmox GPU passthrough](#proxmox-gpu-passthrough-optional) and [HBA temperature](#hba-temperature). The Raspberry Pi `hyades` has `hyades.yml`, see [Proxmox on a Raspberry Pi](#proxmox-on-a-raspberry-pi-pxvirt). The backup VM `ambrosia` on it has `ambrosia.yml`, see [Proxmox Backup Server](#proxmox-backup-server-ambrosia).
 
 Run the playbook with:
 
@@ -131,3 +131,25 @@ Run `ansible-playbook -K hyades.yml` to run the three steps in order. The Pi reb
 Then open `https://<address>:8006` and log in with the realm `Linux PAM` as `root`, with the password from `rpi_seed_root_initial_password`. The network step owns `/etc/network/interfaces`, so network changes belong in [interfaces.j2](roles/pxvirt_network/templates/interfaces.j2): a rerun of the network step writes the file again and a change made in the web UI is lost, and a rerun only reboots when the file differs. Run it with `--check --diff` first to see the change.
 
 Arm64 VMs need UEFI (OVMF) with an EFI disk, SCSI or NVMe disks, CPU type `host`, and an aarch64 ISO, see the [PXVIRT guest docs](https://docs.pxvirt.lierfang.com/en/setup/Linux-on-port.html). Everything is on the root filesystem of the NVMe drive, the default `local` storage is `/var/lib/vz`, so use qcow2 for snapshots.
+
+# Proxmox Backup Server (ambrosia)
+
+The `ambrosia.yml` playbook installs Proxmox Backup Server in a Debian 13 (trixie) arm64 VM on `hyades`. Proxmox does not publish an arm64 build, the PXVIRT repository does not have the server either, but the Lierfang repository `https://mirrors.lierfang.com/pxcloud/pbs` does (4.0.6-2 and 4.2.0-1 at the time of writing). The role installs 4.0.6-2 (`pbs_version`, empty installs the newest) as 4.2.0-1 does not install: it needs `proxmox-termproxy` 2.0.3 and `proxmox-widget-toolkit` 5.1.1, the repository has 2.0.2 and 5.0.5. The `hyades` host has `proxmox-backup-client` 4.0.6-2 from the PXVIRT repository, the same version. A PXVIRT build has been reported to fail incremental backups to a Proxmox Backup Server ([pxvirt#198](https://github.com/jiangcuo/pxvirt/issues/198)), so back up a throwaway VM twice and restore it before relying on it. A server on the host it backs up does not protect against that host failing, so keep a second copy of VM 200 somewhere else.
+
+Create the VM yourself, the playbook does not. It needs:
+
+- **Image:** the Debian 13 arm64 cloud image (`debian-13-generic-arm64.qcow2` from `cloud.debian.org/images/cloud/trixie/latest/`), imported from `/var/lib/vz/import/`, UEFI (OVMF) with an EFI disk, the default machine type and CPU type `host`. Cloud-init needs a drive on SCSI or SATA, as the arm64 machine type has no IDE bus.
+- **User:** a user with sudo and your SSH key, for example from a `cicustom` user-data snippet. The cloud image has no login until cloud-init has created it. Leave `hostname:` out of a snippet that several VMs share, as it overrides the name of every VM.
+- **Host name:** `cicustom` does not set the host name from the VM name, so the VM stays on `localhost`. Set it with `sudo hostnamectl set-hostname ambrosia` and add `127.0.1.1 ambrosia` to `/etc/hosts`. The role refuses to run while the name is `localhost`.
+- **Disks:** a boot disk of 16 GB or more, cloud-init grows the root file system at the next boot, and an empty second disk for the datastore.
+
+Add the VM to `inventory/my_cluster/hosts.ini`:
+
+```ini
+[ambrosia]
+<ambrosia>
+```
+
+Copy the variables of `inventory/sample/group_vars/ambrosia/main.yml` to `inventory/my_cluster/group_vars/ambrosia/main.yml` and set them. `pbs_datastore_name` and `pbs_datastore_disk` go together: the name of the datastore and the name of the empty disk without `/dev/` (see `lsblk`), which the role formats with ext4, mounts under `/mnt/datastore` and adds as the datastore through `proxmox-backup-manager disk fs create`. The role refuses to touch a disk that has a partition or a file system. Leave both empty to create the datastore in the web UI. `pbs_admin_users` lists users, for example `guido@pam`, that get the Admin role, they have to exist on the VM as Linux users. `pbs_version` defaults to 4.0.6-2, which is not in the sample variables, as the role sets it.
+
+Run it with `ansible-playbook -K ambrosia.yml`. The role adds the Lierfang repository, sets postfix, which the server depends on, to local mail only, installs `proxmox-backup-server`, then creates the datastore and the admin users. It is safe to run again. Then open `https://<address>:8007` and log in with the realm `Linux PAM`. Add the server as storage on a Proxmox host with Datacenter, Storage, Add, Proxmox Backup Server, using the fingerprint of the server certificate, which the web UI of the server shows.
