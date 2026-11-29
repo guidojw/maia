@@ -1,0 +1,61 @@
+---
+- name: Read the page size of the kernel
+  ansible.builtin.command: getconf PAGESIZE
+  register: pxvirt_page_size
+  changed_when: false
+  check_mode: false
+
+- name: Check the host runs the 4 KiB kernel
+  ansible.builtin.assert:
+    that: pxvirt_page_size.stdout == '4096'
+    fail_msg: The host runs a kernel with {{ pxvirt_page_size.stdout }} byte pages. Boot the 4 KiB kernel first, see the README.
+    quiet: true
+
+- name: Read the state of NetworkManager
+  ansible.builtin.command: systemctl is-active NetworkManager
+  register: pxvirt_network_manager
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Check NetworkManager is not running
+  ansible.builtin.assert:
+    that: pxvirt_network_manager.stdout != 'active'
+    fail_msg: NetworkManager is still running. Run the network step and reboot first, see the README.
+    quiet: true
+
+- name: Read the address of the host name
+  ansible.builtin.command: hostname --ip-address
+  register: pxvirt_host_address
+  changed_when: false
+  check_mode: false
+
+- name: Check the host name does not resolve to the loopback
+  ansible.builtin.assert:
+    that: not (pxvirt_host_address.stdout.split() | first).startswith('127.')
+    fail_msg: The host name resolves to {{ pxvirt_host_address.stdout }}, Proxmox needs the address of the host in /etc/hosts.
+    quiet: true
+
+- name: Simulate the install
+  ansible.builtin.command: apt-get --simulate install proxmox-ve pve-manager qemu-server pve-cluster
+  register: pxvirt_simulation
+  changed_when: false
+  check_mode: false
+
+# It is not known whether proxmox-ve brings a kernel of its own on a Raspberry Pi, which the Raspberry Pi would not boot.
+- name: Check the install leaves the kernel and the boot packages alone
+  ansible.builtin.assert:
+    that:
+      - pxvirt_simulation.stdout_lines | select('match', '^Remv (linux-image|raspberrypi|raspi|rpi|firmware|initramfs-tools)') | list | length == 0
+      - pxvirt_simulation.stdout_lines | select('match', '^Inst (proxmox-kernel-[0-9]|proxmox-default-kernel|pve-kernel-[0-9])') | list | length == 0
+    fail_msg: The install would replace the kernel or the boot packages, run the apt-get --simulate command by hand and read the list.
+    quiet: true
+
+- name: Install Proxmox VE
+  ansible.builtin.apt:
+    name:
+      - proxmox-ve
+      - pve-manager
+      - qemu-server
+      - pve-cluster
+  notify: Reboot required

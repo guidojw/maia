@@ -1,0 +1,4 @@
+---
+- name: Reboot required
+  ansible.builtin.reboot:
+    msg: Reboot to switch to ifupdown2 and the static address

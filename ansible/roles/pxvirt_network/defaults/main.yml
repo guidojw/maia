@@ -1,0 +1,12 @@
+---
+# Address of the host with its prefix length, it has to be the address the host has now. Set this, see the README.
+pxvirt_address: ""
+
+# Default gateway of the host. Set this, see the README.
+pxvirt_gateway: ""
+
+# DNS servers of the host. Set this, see the README.
+pxvirt_dns: []
+
+# Domain of the fully qualified name of the host, which Proxmox needs to resolve to the address of the host. Set this, see the README.
+pxvirt_domain: ""

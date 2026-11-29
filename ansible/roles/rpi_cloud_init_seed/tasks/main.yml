@@ -1,0 +1,52 @@
+---
+- name: Check the seed settings
+  ansible.builtin.assert:
+    that:
+      - rpi_seed_dir | length > 0
+      - rpi_seed_hostname | length > 0
+      - rpi_seed_user | length > 0
+      - rpi_seed_ssh_public_keys | length > 0
+      - rpi_seed_initial_password | length > 0
+      - rpi_seed_root_initial_password | length > 0
+      - rpi_seed_wifi_country is match('^[A-Z]{2}$')
+    fail_msg: Set rpi_seed_dir, rpi_seed_hostname, rpi_seed_user, rpi_seed_ssh_public_keys, rpi_seed_initial_password and rpi_seed_root_initial_password, see the README. Without a key nobody can log in, sudo asks for the password and root is the login of the Proxmox web UI. rpi_seed_wifi_country has to be two capital letters, for example NL.
+    quiet: true
+
+- name: Find the boot partition
+  ansible.builtin.stat:
+    path: "{{ rpi_seed_dir }}/cmdline.txt"
+  register: rpi_seed_cmdline
+
+# The seed would end up on the wrong disk otherwise.
+- name: Check the directory is the boot partition of a Raspberry Pi
+  ansible.builtin.assert:
+    that: rpi_seed_cmdline.stat.exists
+    fail_msg: "{{ rpi_seed_dir }} has no cmdline.txt, mount the boot partition of the flashed disk and set rpi_seed_dir to it."
+    quiet: true
+
+- name: Write the cloud-init user data
+  ansible.builtin.template:
+    src: user-data.j2
+    dest: "{{ rpi_seed_dir }}/user-data"
+
+# Without this section the line ends up in the last section of the file, which may be for another board.
+- name: Find the [all] section of config.txt
+  ansible.builtin.command: grep -qx '\[all\]' {{ rpi_seed_dir }}/config.txt
+  changed_when: false
+  check_mode: false
+
+# The Ansible play that sets this runs over SSH on a Pi that has booted already, so a disk that needs it would never get there.
+- name: Run the PCIe connector at Gen 3
+  ansible.builtin.lineinfile:
+    path: "{{ rpi_seed_dir }}/config.txt"
+    regexp: '^dtparam=pciex1_gen='
+    insertafter: '^\[all\]$'
+    line: dtparam=pciex1_gen=3
+
+# Without a country, the image prints a warning about the blocked Wi-Fi at every login.
+- name: Set the Wi-Fi country
+  ansible.builtin.lineinfile:
+    path: "{{ rpi_seed_dir }}/cmdline.txt"
+    regexp: '^(?!.*\bcfg80211\.ieee80211_regdom=)(.*\S)\s*$'
+    line: '\1 cfg80211.ieee80211_regdom={{ rpi_seed_wifi_country }}'
+    backrefs: true

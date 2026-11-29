@@ -1,0 +1,4 @@
+---
+- name: Reboot required
+  ansible.builtin.reboot:
+    msg: Reboot to finish the Proxmox install

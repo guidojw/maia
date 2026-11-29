@@ -1,0 +1,16 @@
+ansible_ssh_common_args: -o ServerAliveInterval=30 -o ServerAliveCountMax=4
+
+rpi_seed_hostname: ""
+rpi_seed_user: ""
+rpi_seed_ssh_public_keys: []
+# Temporary password of the user, sudo asks for it. Change it with `passwd` after the first login:
+# rpi_seed_initial_password: ""
+# Temporary password of root, the login of the Proxmox web UI. Change it with `passwd` after the first login:
+# rpi_seed_root_initial_password: ""
+# Text of /etc/motd, see the README for the other settings of the seed:
+# rpi_seed_motd: ""
+
+pxvirt_address: ""
+pxvirt_gateway: ""
+pxvirt_dns: []
+pxvirt_domain: ""
