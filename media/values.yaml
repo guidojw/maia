@@ -16,6 +16,10 @@ media:
   # A single volume is used so that hardlinks and atomic moves work between downloads and the library.
   storageClass: bulk-retain
   size: 500Gi
+  # Shared volume for the config of Bazarr, Prowlarr, qBittorrent, Radarr and Sonarr, each app in its own directory.
+  config:
+    storageClass: ssd-retain
+    size: 4Gi
   # Namespace of Traefik, the only namespace allowed to reach the apps besides the media pods themselves.
   traefikNamespace: traefik
 
@@ -56,10 +60,7 @@ bazarr:
   # Creating PVC to store configuration.
   config:
     persistence:
-      # Storage class for the PVC. Set to "-" to disable dynamic provisioning. Uses default storage class if no value is provided.
-      storageClass: ssd-retain
-      # Size of persistent disk.
-      size: 1Gi
+      enabled: false
 
   serviceAccount:
     # Automatically mount a ServiceAccount's API credentials?
@@ -70,7 +71,7 @@ bazarr:
   - name: TZ
     value: Europe/Amsterdam
 
-  # The media volume is ReadWriteOnce, so all pods using it have to run on the same node.
+  # The media and config volumes are ReadWriteOnce, so all pods using them have to run on the same node.
   # The anchors are defined here as this is the first app using them, the other apps refer to them.
   podLabels:
     media/shared-volume: "true"
@@ -83,14 +84,23 @@ bazarr:
             media/shared-volume: "true"
 
   # Additional volumes on the output Deployment definition.
-  volumes: &mediaVolumes
-  - name: media
+  volumes:
+  - &mediaVolume
+    name: media
     persistentVolumeClaim:
       claimName: media
+  - &configVolume
+    name: config
+    persistentVolumeClaim:
+      claimName: media-config
   # Additional volumeMounts on the output Deployment definition.
-  volumeMounts: &mediaVolumeMounts
-  - name: media
+  volumeMounts:
+  - &mediaVolumeMount
+    name: media
     mountPath: /data
+  - name: config
+    mountPath: /config
+    subPath: bazarr
 
 # Solves Cloudflare challenges for indexers, add it as an indexer proxy in Prowlarr with host http://flaresolverr.
 # Disabled as it often fails to solve the challenges and makes indexer tests hang.
@@ -352,10 +362,7 @@ prowlarr:
   # Creating PVC to store configuration.
   config:
     persistence:
-      # Storage class for the PVC. Set to "-" to disable dynamic provisioning. Uses default storage class if no value is provided.
-      storageClass: ssd-retain
-      # Size of persistent disk.
-      size: 1Gi
+      enabled: false
 
   serviceAccount:
     # Automatically mount a ServiceAccount's API credentials?
@@ -371,6 +378,20 @@ prowlarr:
   - name: PROWLARR__AUTH__REQUIRED
     value: DisabledForLocalAddresses
 
+  # The config volume is ReadWriteOnce, so all pods using it have to run on the same node.
+  podLabels:
+    media/shared-volume: "true"
+  affinity: *mediaAffinity
+
+  # Additional volumes on the output Deployment definition.
+  volumes:
+  - *configVolume
+  # Additional volumeMounts on the output Deployment definition.
+  volumeMounts:
+  - name: config
+    mountPath: /config
+    subPath: prowlarr
+
 qbittorrent:
   qbittorrent:
     fullnameOverride: qbittorrent
@@ -382,10 +403,7 @@ qbittorrent:
     # Creating PVC to store configuration.
     config:
       persistence:
-        # Storage class for the PVC. Set to "-" to disable dynamic provisioning. Uses default storage class if no value is provided.
-        storageClass: ssd-retain
-        # Size of persistent disk.
-        size: 1Gi
+        enabled: false
 
     serviceAccount:
       # Automatically mount a ServiceAccount's API credentials?
@@ -401,9 +419,15 @@ qbittorrent:
     affinity: *mediaAffinity
 
     # Additional volumes on the output Deployment definition.
-    volumes: *mediaVolumes
+    volumes:
+    - *mediaVolume
+    - *configVolume
     # Additional volumeMounts on the output Deployment definition.
-    volumeMounts: *mediaVolumeMounts
+    volumeMounts:
+    - *mediaVolumeMount
+    - name: config
+      mountPath: /config
+      subPath: qbittorrent
 
     # Extra containers to add to qbittorrent deployment.
     # The chart has no option for the qBittorrent config, so a sidecar applies the preferences of the
@@ -465,10 +489,7 @@ radarr:
   # Creating PVC to store configuration.
   config:
     persistence:
-      # Storage class for the PVC. Set to "-" to disable dynamic provisioning. Uses default storage class if no value is provided.
-      storageClass: ssd-retain
-      # Size of persistent disk.
-      size: 2Gi
+      enabled: false
 
   serviceAccount:
     # Automatically mount a ServiceAccount's API credentials?
@@ -488,9 +509,15 @@ radarr:
   affinity: *mediaAffinity
 
   # Additional volumes on the output Deployment definition.
-  volumes: *mediaVolumes
+  volumes:
+  - *mediaVolume
+  - *configVolume
   # Additional volumeMounts on the output Deployment definition.
-  volumeMounts: *mediaVolumeMounts
+  volumeMounts:
+  - *mediaVolumeMount
+  - name: config
+    mountPath: /config
+    subPath: radarr
 
 # Request management, it has its own login (Plex), so it is not behind the Keycloak login.
 seerr-chart:
@@ -535,10 +562,7 @@ sonarr:
   # Creating PVC to store configuration.
   config:
     persistence:
-      # Storage class for the PVC. Set to "-" to disable dynamic provisioning. Uses default storage class if no value is provided.
-      storageClass: ssd-retain
-      # Size of persistent disk.
-      size: 2Gi
+      enabled: false
 
   serviceAccount:
     # Automatically mount a ServiceAccount's API credentials?
@@ -558,6 +582,12 @@ sonarr:
   affinity: *mediaAffinity
 
   # Additional volumes on the output Deployment definition.
-  volumes: *mediaVolumes
+  volumes:
+  - *mediaVolume
+  - *configVolume
   # Additional volumeMounts on the output Deployment definition.
-  volumeMounts: *mediaVolumeMounts
+  volumeMounts:
+  - *mediaVolumeMount
+  - name: config
+    mountPath: /config
+    subPath: sonarr

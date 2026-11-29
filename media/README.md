@@ -121,6 +121,49 @@ Create the directories on the media volume first, the apps don't create them:
 kubectl exec -n <namespace> deploy/sonarr -- mkdir -p /data/media/tv /data/media/movies /data/torrents
 ```
 
+## Config volume
+
+Bazarr, Prowlarr, qBittorrent, Radarr and Sonarr keep their config on one shared volume, `media-config` (`media.config.storageClass` and `media.config.size`, 4Gi at the moment, their old volumes used about 200 MB together), each in its own directory (`/bazarr`, `/prowlarr`, `/qbittorrent`, `/radarr`, `/sonarr`). Plex, Jellyfin and Seerr keep their own volumes. Plex and Jellyfin run as other users and Plex has its own init system. Seerr runs as `1000`, the user of its image, and the five apps as `65534`: each pod changes the group of the whole volume to its fsGroup when it starts, so apps with different users would take the volume from each other. Seerr also can't run as `65534`: in a test pod with an empty volume it logged `EACCES: permission denied, mkdir '/app/.next/cache'`, as the files of its image belong to `1000`. The volume is ReadWriteOnce, so the five apps have the `media/shared-volume` label and run on the same node as the media volume. The size can be increased later (the storage class allows expansion), not decreased.
+
+Kubernetes creates a missing directory for a `subPath` as root, which the apps can't write to, so on a fresh install the apps keep restarting until the directories are owned by them. After the install command, run this pod once, the apps then start by themselves:
+
+```sh
+kubectl apply -n <namespace> -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: config-directories
+  labels:
+    media/shared-volume: "true"
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: mkdir
+    image: docker.io/curlimages/curl:8.14.1
+    command: [sh, -ec, "for app in bazarr prowlarr qbittorrent radarr sonarr; do mkdir -p /config/$app; chown 65534:65534 /config/$app; done"]
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
+        add: [CHOWN]
+      runAsNonRoot: false
+      runAsUser: 0
+    volumeMounts:
+    - name: config
+      mountPath: /config
+  volumes:
+  - name: config
+    persistentVolumeClaim:
+      claimName: media-config
+EOF
+```
+
+This needs the `media-config` volume, which the install command creates. Delete the pod with `kubectl delete pod -n <namespace> config-directories` afterwards.
+
 ## Jellyfin
 
 Jellyfin uses the same library as Plex: the media volume is mounted read-only at `/data`, so add the libraries `/data/media/movies` and `/data/media/tv` in its setup wizard or under `Dashboard > Libraries`.
