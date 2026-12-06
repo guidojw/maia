@@ -1,4 +1,4 @@
-FROM ubuntu:18.04
+FROM ubuntu:tenacious-20261129.1@sha256:158da66495647cbf4d8b6d341dcb76e7d85f97baa4e3e86712817d50692d392c
 
 # Install wget & gnupg2 & curl
 RUN apt-get update && apt-get install -y wget gnupg2 curl
