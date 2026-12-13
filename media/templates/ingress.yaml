@@ -46,7 +46,7 @@ spec:
 {{- include "media.route" (dict "name" "jellyfin" "host" $hosts.jellyfin "service" $jellyfin.fullnameOverride "port" $jellyfin.service.port) }}
 {{- include "media.route" (dict "name" "oauth2-proxy" "host" .Values.global.oauth2ProxyIngressHost "service" $oauth.fullnameOverride "port" 80) }}
 {{- include "media.route" (dict "name" "qbittorrent" "host" $hosts.qbittorrent "service" (printf "%s-web" .Values.qbittorrent.qbittorrent.fullnameOverride) "port" .Values.qbittorrent.qbittorrent.service.web.port "auth" true) }}
-{{- range $name := list "prowlarr" "sonarr" "radarr" "bazarr" }}
+{{- range $name := list "prowlarr" "sonarr" "radarr" "bazarr" "sabnzbd" }}
 {{- $app := index $.Values $name }}
 {{- include "media.route" (dict "name" $name "host" (index $hosts $name) "service" $app.fullnameOverride "port" $app.service.port "auth" true) }}
 {{- end }}
