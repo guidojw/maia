@@ -23,11 +23,14 @@ dependencies:
 - name: radarr
   repository: oci://ghcr.io/m0nsterrr/helm-charts
   version: 3.6.4
+- name: sabnzbd
+  repository: oci://ghcr.io/spnngl/charts
+  version: 0.1.11
 - name: seerr-chart
   repository: oci://ghcr.io/seerr-team/seerr
   version: 3.10.0
 - name: sonarr
   repository: oci://ghcr.io/m0nsterrr/helm-charts
   version: 2.2.3
-digest: sha256:9d88c1643687464d0c1b1576b7846f3abaa333a88ad5cdcb58856382cefb6add
-generated: "2026-10-14T22:04:24.315583978+02:00"
+digest: sha256:a5b35aea65ef275f6b97ad617fd3bae8e24286d154daa15fc49fcb8357be8686
+generated: "2026-12-11T18:14:59.288830105+01:00"

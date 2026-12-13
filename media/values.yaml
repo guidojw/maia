@@ -16,7 +16,7 @@ media:
   # A single volume is used so that hardlinks and atomic moves work between downloads and the library.
   storageClass: bulk-retain
   size: 500Gi
-  # Shared volume for the config of Bazarr, Prowlarr, qBittorrent, Radarr and Sonarr, each app in its own directory.
+  # Shared volume for the config of Bazarr, Prowlarr, qBittorrent, Radarr, SABnzbd and Sonarr, each app in its own directory.
   config:
     storageClass: ssd-retain
     size: 4Gi
@@ -39,6 +39,7 @@ media:
     sonarr: ""
     radarr: ""
     bazarr: ""
+    sabnzbd: ""
 
   # Applied to qBittorrent on start, restart the deployment after changing them.
   # Only the preferences below are configurable here, the others are in templates/qbittorrent-preferences.yaml
@@ -464,7 +465,8 @@ qbittorrent:
     gluetun:
       enabled: true
 
-      extraEnv:
+      # The anchors are defined here as this is the first app using Gluetun, SABnzbd refers to them.
+      extraEnv: &gluetunEnv
       - name: FIREWALL_INPUT_PORTS
         value: "8080"
       # Pod and service CIDRs of the cluster, so qBittorrent stays reachable for the other apps.
@@ -476,7 +478,7 @@ qbittorrent:
         value: 24h
 
       # Secret with VPN_SERVICE_PROVIDER, VPN_TYPE and the credentials of the provider.
-      extraEnvFrom:
+      extraEnvFrom: &gluetunEnvFrom
       - secretRef:
           name: vpn-credentials
 
@@ -518,6 +520,191 @@ radarr:
   - name: config
     mountPath: /config
     subPath: radarr
+
+# Usenet download client, behind the Keycloak login when it has an ingress host, otherwise use kubectl port-forward.
+# Its own login is not set. All its traffic goes through the VPN, like qBittorrent.
+sabnzbd:
+  # -- Override the full resource name (default `<release>-<chart>`).
+  fullnameOverride: sabnzbd
+
+  service:
+    # @schema
+    # type: integer
+    # minimum: 1
+    # maximum: 65535
+    # @schema
+    # -- Web UI and API Service port (the container listens on 8080).
+    port: 80
+
+  # @schema
+  # type: object
+  # additionalProperties:
+  #   type: object
+  # @schema
+  # -- SABnzbd settings as code, in the shape of `sabnzbd.ini`: sections (`misc`, `logging`, ...) of keys, and `servers`, `categories`, `rss`, `sorters` of one map per entry. Merged into `/config/sabnzbd.ini` at every start: a listed key reverts a UI edit at the next start, an unlisted key keeps its saved value, nothing is removed (a server left out stays: delete it in the UI). Booleans become `1`/`0`, lists comma-separated. The default puts downloads on the data volume; change it with `persistence.data.mountPath`. Secrets do not belong here (the ConfigMap is readable): use `secretConfig`. `misc.host` and `misc.port` have no effect: the image's `--server 0.0.0.0:8080` wins.
+  config:
+    # @schema
+    # type: object
+    # additionalProperties: true
+    # @schema
+    misc:
+      # The other apps reach SABnzbd with this short name, which it refuses by default. The ingress host is added with --set, see the README.
+      host_whitelist:
+      - sabnzbd
+    categories:
+      movies:
+        dir: movies
+      tv:
+        dir: tv
+
+  persistence:
+    config:
+      # @schema
+      # type: string
+      # enum: [volumeClaimTemplate, existingClaim, hostPath, emptyDir]
+      # @schema
+      # -- Where `/config` (`sabnzbd.ini`, the queue state, the SQLite history in `admin/`, logs) lives. Block storage: SQLite on NFS corrupts. `volumeClaimTemplate` creates a PVC per pod and keeps it on uninstall; the other types use the matching sub-section.
+      type: existingClaim
+      existingClaim:
+        # -- Name of an existing PVC (`type: existingClaim`).
+        name: media-config
+        # -- Sub-path inside the claim.
+        subPath: sabnzbd
+    data:
+       # @schema
+      # type: string
+      # enum: [emptyDir, existingClaim, hostPath, nfs]
+      # @schema
+      # -- Where downloads land (`config.misc.download_dir` and `complete_dir`). Mount the same volume at the same path as in Sonarr and Radarr: their imports then hardlink or move instead of copying. `emptyDir` is scratch space lost with the pod; the other types use the matching sub-section. ReadWriteMany, or ReadWriteOnce with every pod on one node. `hostPath` and `nfs` ignore `fsGroup`: the share must be writable by uid/gid 65532.
+      type: existingClaim
+      existingClaim:
+        # -- Name of an existing PVC (`type: existingClaim`).
+        name: media
+
+  # @schema
+  # type: boolean
+  # @schema
+  # -- Run the pod in a user namespace (`false`: uid 65532 maps to an unprivileged host uid). Needs node support (containerd 2.0+ or CRI-O, runc 1.2+, kernel 6.3+) and idmapped mounts on every volume's file system (not NFS/SMB, not `hostPath` on some file systems); pods fail to start otherwise. `true` uses host users.
+  hostUsers: true
+
+  # @schema
+  # type: object
+  # additionalProperties:
+  #   type: string
+  # @schema
+  # -- Extra pod labels.
+  podLabels:
+    media/shared-volume: "true"
+  # @schema
+  # type: object
+  # additionalProperties: true
+  # @schema
+  # -- Affinity.
+  affinity: *mediaAffinity
+
+  # @schema
+  # type: object
+  # additionalProperties: true
+  # @schema
+  # -- Pod security context. Overrides are merged onto these defaults. `fsGroup` does not apply to NFS/SMB volumes or `hostPath`.
+  podSecurityContext:
+    # The same user as the other apps, as each pod changes the group of the shared volumes to its fsGroup.
+    fsGroup: 65534
+    runAsGroup: 65534
+    runAsUser: 65534
+  # @schema
+  # type: object
+  # additionalProperties: true
+  # @schema
+  # -- Container security context of the SABnzbd container. Overrides are merged onto these defaults.
+  securityContext:
+    runAsGroup: 65534
+    runAsUser: 65534
+
+  # @schema
+  # type: object
+  # additionalProperties: true
+  # @schema
+  # -- Resources of the SABnzbd container and of the config init container. A scheduling floor, not a sizing: par2 repair and unpacking use CPU, the article cache uses memory (measure, then tune; VPA in `Off` mode gives recommendations). SABnzbd sizes its article cache at the first start to a quarter of the memory limit (at most 1 GiB) and keeps it: set the limit before, or set `config.misc.cache_limit`. No CPU limit on purpose.
+  resources:
+    limits:
+      # Repairing and unpacking would otherwise take all CPU of the node.
+      cpu: "2"
+
+  # @schema
+  # type: array
+  # items:
+  #   type: object
+  #   required: [name]
+  #   properties:
+  #     name:
+  #       type: string
+  #       minLength: 1
+  # @schema
+  # -- Extra environment variables (`EnvVar` list) for the SABnzbd container, for example `TZ`. SABnzbd reads no settings from env: use `config` and `secretConfig`.
+  extraEnv:
+  - name: TZ
+    value: Europe/Amsterdam
+
+  # @schema
+  # type: array
+  # items:
+  #   type: object
+  # @schema
+  # -- Extra init containers, rendered as given: seed a file before start, or run a native sidecar (`restartPolicy: Always`) that calls the API. The image has no shell: use another image.
+  extraInitContainers:
+  # Gluetun sidecar, named gluten like in the qBittorrent chart.
+  # As a native sidecar it has to pass its startup probe, which needs the tunnel, before SABnzbd starts, so nothing leaves the pod without the VPN.
+  - name: gluten
+    restartPolicy: Always
+    image: docker.io/qmcgaw/gluetun:v3.41.3
+    imagePullPolicy: IfNotPresent
+    env: *gluetunEnv
+    envFrom: *gluetunEnvFrom
+    # https://github.com/qdm12/gluetun-wiki/blob/main/setup/advanced/kubernetes.md#adding-ipv6-rule--file-exists
+    lifecycle:
+      postStart:
+        exec:
+          command: [/bin/sh, -c, "(ip rule del table 51820; ip -6 rule del table 51820) || true"]
+    # Slower than the defaults, as a busy node CPU makes the 1 second health check fail.
+    startupProbe: &gluetunProbe
+      exec:
+        command: [/gluetun-entrypoint, healthcheck]
+      timeoutSeconds: 10
+      failureThreshold: 30
+    livenessProbe:
+      <<: *gluetunProbe
+      failureThreshold: 12
+    readinessProbe:
+      <<: *gluetunProbe
+      failureThreshold: 12
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 512Mi
+        devic.es/tun: 1
+    # Gluetun needs root, the pod runs as 65534.
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+        - ALL
+        add:
+        - NET_ADMIN
+        - CHOWN
+        - DAC_OVERRIDE
+      runAsNonRoot: false
+      runAsUser: 0
+      runAsGroup: 0
+      seccompProfile:
+        type: RuntimeDefault
+
+  networkPolicy:
+    # -- Create a NetworkPolicy (ingress: the web port).
+    # It would allow any source, the media-ingress NetworkPolicy of this chart only allows Traefik and the media pods.
+    enabled: false
 
 # Request management, it has its own login (Plex), so it is not behind the Keycloak login.
 seerr-chart:
