@@ -15,7 +15,7 @@ media:
   # Shared volume for the media library and downloads, mounted at /data in all apps except Prowlarr.
   # A single volume is used so that hardlinks and atomic moves work between downloads and the library.
   storageClass: bulk-retain
-  size: 500Gi
+  size: 1Ti
   # Shared volume for the config of Bazarr, Prowlarr, qBittorrent, Radarr, SABnzbd and Sonarr, each app in its own directory.
   config:
     storageClass: ssd-retain
