@@ -35,6 +35,19 @@ Without the Podman values nothing of this is deployed. To enable it, fetch the p
 - Containers are only exposed when they have the label `traefik.enable=true`.
 - The containers get routable addresses on the `podman1` network of the rootful Podman on the Podman host. Maia reaches them through the static routes of `network_routes` in its network group variables and the forwarding that the `podman` role enables, see [Routes on maia](../ansible/README.md#routes-on-maia). A container needs the labels `traefik.docker.network=podman1` and `traefik.http.services.<name>.loadbalancer.server.port`, see the [whoami-podman role](../ansible/roles/whoami-podman/templates/docker-compose.yml.j2) for an example.
 
+## Passthrough to the Podman host
+
+Optional. Hosts that are not containers, such as a VM, have no labels to discover. Their route and certificate are on polyxo's Traefik, see [Routes to VMs](../ansible/README.md#routes-to-vms). Maia passes the TLS connection for the hosts in `global.podman.hosts` through to that Traefik without terminating it, like the legacy Traefik, so there is one certificate per host and the hosts keep working when maia is down, as polyxo answers on the floating address then. Add to the install command above:
+
+```sh
+--set "global.podman.hosts={<host>,<host>}"
+```
+
+- The connection goes to `global.podman.host`, which has to be the address of polyxo itself, not the floating address, otherwise maia would send the traffic to itself while it holds that address. It has to be an IPv4 address or a DNS name, as an `ExternalName` Service does not accept an IPv6 address. IPv6 clients still work, as they connect to the IPv6 floating address and only this connection from maia to polyxo uses IPv4.
+- `--set` replaces the whole list, so pass every host each time. Both values empty (the default) deploy nothing.
+- Remove the hosts from `global.legacyUrls`, as the legacy route would also match them.
+- Maia cannot see inside the connection, so it adds no headers. Polyxo sees the address of maia as the peer, and keeps the headers of a proxy in front of maia only if it trusts that address, see `traefik_forwarded_headers_trusted_ips` in [Routes to VMs](../ansible/README.md#routes-to-vms).
+
 ## Floating address
 
 The `keepalived` role floats an IPv4 and an IPv6 address (the VIPs) between maia and polyxo, see [Floating address](../ansible/README.md#floating-address-keepalived). Polyxo's Traefik accepts traffic for them as soon as they are on polyxo. Maia's Traefik is a LoadBalancer service, so the VIPs are set as `externalIPs` in the `service.spec` of [values.yaml](values.yaml). The IPv4 VIP is in the file, and has to be the `keepalived_vip` of the Ansible inventory. The IPv6 VIP is a public address, so it is not in the file: add both addresses to the install command above, as `--set` replaces the whole list of the values:

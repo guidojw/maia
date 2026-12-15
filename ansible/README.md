@@ -227,6 +227,53 @@ curl --resolve <host>:80:<address of the Traefik> http://<host>/
 
 The router listens on the `web` entrypoint, plain HTTP, because maia's TLS option rejects hosts without a certificate. The labels it sets are the pattern for other apps on polyxo: `traefik.enable=true`, a router rule and entrypoint, `traefik.docker.network=podman1` and `traefik.http.services.<name>.loadbalancer.server.port` with the port of the container.
 
+## Routes to VMs
+
+The `traefik-podman` role routes hosts that are not containers, such as the Home Assistant VM, with file-provider routes in `dynamic/routes.yml`, one per entry of `traefik_routes`. Set them in `inventory/my_cluster/group_vars/polyxo/traefik-podman.yml`, see the [sample](inventory/sample/group_vars/polyxo/traefik-podman.yml):
+
+```yaml
+traefik_routes:
+  - name: homeassistant
+    host: <host>
+    address: <address of the VM>
+    port: 8123
+```
+
+Every entry needs a `name` (also the name of the router and service), a `host` and an `address`, and `port` defaults to 80. The traffic to the address is plain HTTP. An empty list removes the file. Maia passes the connections for these hosts through to polyxo, see the [Traefik README](../traefik/README.md#passthrough-to-the-podman-host). Polyxo is then the only place that has the certificates, which only works if it can get and renew them while maia holds the floating address, so the challenge must not depend on port 80 reaching polyxo. Use the DNS challenge, with a provider of [Lego](https://go-acme.github.io/lego/dns/). For [TransIP](https://go-acme.github.io/lego/dns/transip/), which needs an account name and the private key file of an API key (created in the TransIP control panel):
+
+```yaml
+traefik_acme_dns_provider: transip
+traefik_acme_env:
+  TRANSIP_ACCOUNT_NAME: <account name>
+  TRANSIP_PRIVATE_KEY_PATH: /run/secrets/transip.key
+traefik_acme_secrets:
+  transip.key: <path of the private key on the machine that runs Ansible>
+```
+
+The variables go to `acme.env` in the Traefik home directory, mode `0600`. The files of `traefik_acme_secrets` are copied to `secrets/` there, owned by root with mode `0600`, and mounted read-only in `/run/secrets` of the container. The role recreates the container when either changes. The provider has to be the one that hosts the DNS zone of the host, as Let's Encrypt reads the challenge record from the authoritative nameservers. While the zone is still at Cloudflare, use `traefik_acme_dns_provider: cloudflare` with `CF_DNS_API_TOKEN` in `traefik_acme_env` and no `traefik_acme_secrets`, and switch the variables and run the role again after the move. The certificate in `acme.json` is kept.
+
+Allow the API key or token only the rights it needs (the DNS records of the domain), and keep the credentials out of the repository, for example in an Ansible vault, as whoever controls polyxo can use them to change those DNS records. TransIP may also restrict the API key to whitelisted IP addresses, so whitelist polyxo's public address. Without `traefik_acme_dns_provider` the HTTP challenge is used, which only works while polyxo holds the floating address. The variable names come from the Lego documentation. The route and the Cloudflare DNS challenge work for Home Assistant, the TransIP variables are not tested.
+
+Home Assistant has to trust the proxy, in `configuration.yaml`. It sees polyxo as the direct peer, as maia passes the connection through:
+
+```yaml
+http:
+  use_x_forwarded_for: true
+  trusted_proxies:
+    - <address of polyxo>
+```
+
+Maia cannot add headers, so by default polyxo sees the address of maia as the client and replaces `X-Forwarded-For` with it. To keep the client address that a proxy in front of maia, such as a Cloudflare tunnel, put in the header, trust maia's address on the HTTPS entrypoint of polyxo:
+
+```yaml
+traefik_forwarded_headers_trusted_ips:
+  - <address of maia that polyxo sees>
+```
+
+That is the source address of maia towards polyxo, which `ip route get <address of polyxo>` shows on maia and which Cilium uses for pod traffic (not verified on polyxo). Polyxo then appends it to the header, so Home Assistant needs it in `trusted_proxies` too, otherwise it takes that address as the client. Whoever can reach maia directly, such as clients on the LAN, can then put any client address in the header and Home Assistant uses it, which matters if Home Assistant trusts addresses or networks.
+
+Run it with `ansible-playbook -K polyxo.yml --tags traefik`.
+
 ## Floating address (keepalived)
 
 The `keepalived` role manages a floating virtual IP pair (VIP), one IPv4 and one IPv6 address, for the Traefik failover between maia (k3s) and polyxo (Podman). Point the DNS records of the apps to the VIPs.

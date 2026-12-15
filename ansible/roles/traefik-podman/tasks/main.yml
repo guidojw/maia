@@ -1,4 +1,59 @@
 ---
+- name: Check that the routes are complete
+  ansible.builtin.assert:
+    that: item.name is defined and item.host is defined and item.address is defined
+    fail_msg: each of traefik_routes needs a name, host and address
+  loop: "{{ traefik_routes }}"
+  loop_control:
+    label: "{{ item.name | default('?') }}"
+
+- name: Create Traefik home directory
+  ansible.builtin.file:
+    path: "{{ traefik_home }}"
+    state: directory
+    mode: '0755'
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+
+- name: Deploy the DNS provider environment of Traefik
+  ansible.builtin.template:
+    src: acme.env.j2
+    dest: "{{ traefik_home }}/acme.env"
+    mode: '0600'
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+  no_log: true
+  register: traefik_acme_env_file
+  when: traefik_acme_env | length > 0
+
+- name: Remove the DNS provider environment of Traefik
+  ansible.builtin.file:
+    path: "{{ traefik_home }}/acme.env"
+    state: absent
+  when: traefik_acme_env | length == 0
+
+- name: Create the secrets directory of Traefik
+  ansible.builtin.file:
+    path: "{{ traefik_home }}/secrets"
+    state: directory
+    mode: '0700'
+    owner: root
+    group: root
+  when: traefik_acme_secrets | length > 0
+
+- name: Deploy the DNS provider files of Traefik
+  ansible.builtin.copy:
+    src: "{{ item.value }}"
+    dest: "{{ traefik_home }}/secrets/{{ item.key }}"
+    mode: '0600'
+    owner: root
+    group: root
+  loop: "{{ traefik_acme_secrets | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  no_log: true
+  register: traefik_acme_secret_files
+
 - name: Set the path of the Traefik compose template
   ansible.builtin.set_fact:
     traefik_compose_src: "{{ role_path }}/templates/docker-compose.yml.j2"
@@ -15,6 +70,28 @@
     podman_app_files:
       - path: acme.json
         mode: '0600'
+
+# podman-compose does not recreate the container when only the env file or a mounted file changes.
+- name: Recreate Traefik when the DNS provider settings changed
+  ansible.builtin.command:
+    cmd: podman-compose -f {{ traefik_home }}/docker-compose.yml up -d --force-recreate
+  become: yes
+  when: traefik_acme_env_file is changed or traefik_acme_secret_files is changed
+
+- name: Deploy the routes of Traefik
+  ansible.builtin.template:
+    src: routes.yml.j2
+    dest: "{{ traefik_home }}/dynamic/routes.yml"
+    mode: '0644'
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+  when: traefik_routes | length > 0
+
+- name: Remove the routes of Traefik
+  ansible.builtin.file:
+    path: "{{ traefik_home }}/dynamic/routes.yml"
+    state: absent
+  when: traefik_routes | length == 0
 
 - name: Display Traefik status
   ansible.builtin.debug:
