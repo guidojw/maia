@@ -45,6 +45,7 @@ Optional. Hosts that are not containers, such as a VM, have no labels to discove
 
 - The connection goes to `global.podman.host`, which has to be the address of polyxo itself, not the floating address, otherwise maia would send the traffic to itself while it holds that address. It has to be an IPv4 address or a DNS name, as an `ExternalName` Service does not accept an IPv6 address. IPv6 clients still work, as they connect to the IPv6 floating address and only this connection from maia to polyxo uses IPv4.
 - `--set` replaces the whole list, so pass every host each time. Both values empty (the default) deploy nothing.
+- `global.podman.targets`: the target that [ExternalDNS](../external-dns/README.md) points the hosts to, set as the annotation `external-dns.kubernetes.io/target` of the route. Use the base name that has the A and AAAA records, `--set global.podman.targets=<base name>`, which gives a CNAME record per host. Addresses also work, as a list of the public IPv4 address and the IPv6 floating address, which gives A and AAAA records per host. Empty (the default) adds no annotation.
 - Remove the hosts from `global.legacyUrls`, as the legacy route would also match them.
 - Maia cannot see inside the connection, so it adds no headers. Polyxo sees the address of maia as the peer, and keeps the headers of a proxy in front of maia only if it trusts that address, see `traefik_forwarded_headers_trusted_ips` in [Routes to VMs](../ansible/README.md#routes-to-vms).
 
