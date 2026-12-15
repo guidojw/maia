@@ -13,6 +13,13 @@
   roles:
     - role: network
 
+- name: Set up keepalived
+  hosts: maia
+  become: true
+  tags: keepalived
+  roles:
+    - role: keepalived
+
 - name: Set up Traefik SSH tunnel to polyxo
   hosts: maia
   become: true

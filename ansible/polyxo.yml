@@ -1,4 +1,11 @@
 ---
+- name: Set up keepalived
+  hosts: polyxo
+  become: true
+  tags: keepalived
+  roles:
+    - role: keepalived
+
 - name: Set up podman
   hosts: polyxo
   become: true

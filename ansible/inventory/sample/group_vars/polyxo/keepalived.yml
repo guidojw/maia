@@ -1,0 +1,3 @@
+---
+# Fallback holder of the VIP
+keepalived_priority: 50
