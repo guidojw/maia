@@ -18,7 +18,7 @@ ansible-galaxy install -r collections/requirements.txt
 
 # Run playbook
 
-The machines have their own playbooks, `site.yml` sets up the `maia` VM (network, K3s, the optional NVIDIA GPU and the cluster settings). The Proxmox host `pleiades` has its own, see [Proxmox GPU passthrough](#proxmox-gpu-passthrough-optional) and [HBA temperature](#hba-temperature). The Raspberry Pi `hyades` has `hyades.yml`, see [Proxmox on a Raspberry Pi](#proxmox-on-a-raspberry-pi-pxvirt). The backup VM `ambrosia` on it has `ambrosia.yml`, see [Proxmox Backup Server](#proxmox-backup-server-ambrosia).
+The machines have their own playbooks, `site.yml` sets up the `maia` VM (network, K3s, the optional NVIDIA GPU and the cluster settings). The Proxmox host `pleiades` has its own, see [Proxmox GPU passthrough](#proxmox-gpu-passthrough-optional) and [HBA temperature](#hba-temperature). The Raspberry Pi `hyades` has `hyades.yml`, see [Proxmox on a Raspberry Pi](#proxmox-on-a-raspberry-pi-pxvirt). The backup VM `ambrosia` on it has `ambrosia.yml`, see [Proxmox Backup Server](#proxmox-backup-server-ambrosia). The Podman host `polyxo` has `polyxo.yml`, see [Podman host](#podman-host-polyxo).
 
 Run the playbook with:
 
@@ -153,3 +153,71 @@ Add the VM to `inventory/my_cluster/hosts.ini`:
 Copy the variables of `inventory/sample/group_vars/ambrosia/main.yml` to `inventory/my_cluster/group_vars/ambrosia/main.yml` and set them. `pbs_datastore_name` and `pbs_datastore_disk` go together: the name of the datastore and the name of the empty disk without `/dev/` (see `lsblk`), which the role formats with ext4, mounts under `/mnt/datastore` and adds as the datastore through `proxmox-backup-manager disk fs create`. The role refuses to touch a disk that has a partition or a file system. Leave both empty to create the datastore in the web UI. `pbs_admin_users` lists users, for example `guido@pam`, that get the Admin role, they have to exist on the VM as Linux users. `pbs_version` defaults to 4.0.6-2, which is not in the sample variables, as the role sets it.
 
 Run it with `ansible-playbook -K ambrosia.yml`. The role adds the Lierfang repository, sets postfix, which the server depends on, to local mail only, installs `proxmox-backup-server`, then creates the datastore and the admin users. It is safe to run again. Then open `https://<address>:8007` and log in with the realm `Linux PAM`. Add the server as storage on a Proxmox host with Datacenter, Storage, Add, Proxmox Backup Server, using the fingerprint of the server certificate, which the web UI of the server shows.
+
+# Podman host (polyxo)
+
+`polyxo.yml` sets up `polyxo`, a Debian host that runs rootful Podman. It runs its own Traefik, and maia's Traefik discovers the containers on it through a tunnel, see the [Traefik README](../traefik/README.md#podman-provider).
+
+Add the host to `inventory/my_cluster/hosts.ini`:
+
+```ini
+[polyxo]
+<polyxo>
+```
+
+Run all plays with `ansible-playbook -K polyxo.yml`, or one of them with its tag:
+
+- `podman`: Podman and what the containers need, see [Podman](#podman).
+- `traefik`: the `traefik-podman` role, polyxo's own Traefik in Podman.
+- `whoami`: the `whoami-podman` role, a test app, see [Test app](#test-app-whoami).
+
+## Podman
+
+The `podman` role installs `podman`, `podman-compose` and `socat`, and runs everything as root. A rootful network is a real host interface, so the containers get addresses that other hosts can route to. A rootless one lives in a user namespace and cannot be reached from outside the host. The role:
+
+- **Socket:** enables the root `podman.socket`. A `podman` group, with the SSH user as a member, owns the socket through a drop-in (`SocketGroup=podman`), so the forced command of the tunnel key (see [Tunnel key](#tunnel-key)) can open it. The package creates `/run/podman` as `0700` at every boot, so the role overrides that with `/etc/tmpfiles.d/podman.conf` (`0750`, group `podman`).
+- **Network:** creates the dual-stack bridge `podman1` (`podman_network_ipv4_subnet`, `podman_network_ipv6_subnet`).
+- **Forwarding:** enables IPv4 and IPv6 forwarding in `/etc/sysctl.d/90-podman-forwarding.conf`. IPv6 forwarding stops the kernel from accepting router advertisements, so `accept_ra` is set to `2` on `eth0`.
+- **Restart at boot:** enables `podman-restart.service`, which starts the containers with `restart: always`. The compose files use that policy, `unless-stopped` is not started at boot by that service.
+
+The socket is root-equivalent: whoever can use it can start a privileged container. Only the `podman` group and the tunnel key can reach it.
+
+## Routes on maia
+
+Maia reaches the containers through static routes to the networks of `podman1` via polyxo. Set `network_routes` in `inventory/my_cluster/group_vars/maia/network.yml`:
+
+```yaml
+network_routes:
+  - to: 10.89.0.0/16
+    via: <polyxo IPv4 address>
+  - to: fd00:2::/64
+    via: <polyxo IPv6 address>
+```
+
+The network role writes them to `/etc/netplan/70-routes.yaml`, on the parent interface. The gateways are the global addresses of polyxo (`ip -6 addr show scope global` lists the IPv6 one), not the addresses of `podman1`. Apply them with `ansible-playbook -K maia.yml --tags network`, then check with `ip route get 10.89.0.1`, which has to say `dev eth0`. The gateway has to be on-link on the interface, otherwise the kernel rejects the route while `netplan apply` still succeeds, and systemd-networkd then marks the link failed. Polyxo itself needs no routes to maia, as Cilium masquerades the traffic of the pods to the address of the node.
+
+## Tunnel key
+
+The `ssh-tunnel` role of `maia.yml` generates a key pair on maia and authorises the public key for `ssh_tunnel_remote_user` on `ssh_tunnel_remote_host` (set in `inventory/my_cluster/group_vars/maia/ssh-tunnel.yml`). The key is restricted to `restrict,command="socat stdio UNIX-CONNECT:<socket>"`, with the socket in `ssh_tunnel_remote_socket` (`/run/podman/podman.sock`). It has no shell and cannot forward ports, but it does reach the whole Podman API.
+
+```sh
+ansible-playbook -K maia.yml --tags ssh-tunnel
+```
+
+The role also fetches the private key with the generic `fetch_ssh_key` role, to `ssh_tunnel_key_dest` (`~/.ssh/traefik_podman_id_ed25519`) on the machine that runs Ansible, with mode `0600`. To fetch it again without the other steps, use `--tags ssh-tunnel-key`. Pass it to Helm with `--set-file`, see the [Traefik README](../traefik/README.md#podman-provider). The role fails when the key cannot be authorised on the remote host, so an unreachable host or an empty `ssh_tunnel_remote_host` or `ssh_tunnel_remote_user` stops it.
+
+## Apps on polyxo
+
+The apps on polyxo (`traefik-podman`, `whoami-podman`) share the generic role `podman_app`. It creates the home directory of the app, the directories and empty files the app needs, renders the compose template, runs `podman-compose up -d` as root, and fails when the container does not run afterwards. Its variables are `podman_app_name` (also the container name), `podman_app_home`, `podman_app_compose_src`, `podman_app_container`, `podman_app_directories` and `podman_app_files`, see its [defaults](roles/podman_app/defaults/main.yml).
+
+To add an app, create a role `<app>-podman` with the compose template in `templates/docker-compose.yml.j2`, the variables of the app in `defaults/main.yml`, and tasks like those of [whoami-podman](roles/whoami-podman/tasks/main.yml): set the path of the template from `role_path` with `set_fact`, then call `podman_app` with `include_role`. The path has to be set first, otherwise the template is looked up in the `podman_app` role. Then add a play with a tag for the role to `polyxo.yml`.
+
+## Test app (whoami)
+
+The `whoami-podman` role runs [traefik/whoami](https://github.com/traefik/whoami) on `podman1`. Set `whoami_host` (for example in `inventory/my_cluster/group_vars/polyxo/`), then run `ansible-playbook -K polyxo.yml --tags whoami`. Test through a Traefik, with no DNS record needed:
+
+```sh
+curl --resolve <host>:80:<address of the Traefik> http://<host>/
+```
+
+The router listens on the `web` entrypoint, plain HTTP, because maia's TLS option rejects hosts without a certificate. The labels it sets are the pattern for other apps on polyxo: `traefik.enable=true`, a router rule and entrypoint, `traefik.docker.network=podman1` and `traefik.http.services.<name>.loadbalancer.server.port` with the port of the container.

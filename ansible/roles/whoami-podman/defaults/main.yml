@@ -1,0 +1,5 @@
+---
+whoami_home: /opt/whoami
+whoami_image: docker.io/traefik/whoami:v1.12.0
+# Host name of the router that maia's Traefik uses for the test app, required.
+whoami_host: ""

@@ -1,0 +1,17 @@
+---
+- name: Fetch the private key to the control machine
+  ansible.builtin.fetch:
+    src: "{{ fetch_ssh_key_src }}"
+    dest: "{{ fetch_ssh_key_dest }}"
+    flat: yes
+
+- name: Restrict permissions of the fetched private key
+  ansible.builtin.file:
+    path: "{{ fetch_ssh_key_dest }}"
+    mode: '0600'
+  delegate_to: localhost
+  become: no
+
+- name: Show where the private key is
+  ansible.builtin.debug:
+    msg: "The private key is at {{ fetch_ssh_key_dest }}"

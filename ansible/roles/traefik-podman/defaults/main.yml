@@ -1,0 +1,7 @@
+---
+traefik_home: /opt/traefik
+traefik_image: docker.io/library/traefik:v3.8.0
+traefik_dashboard_port: 8080
+traefik_http_port: 80
+traefik_https_port: 443
+traefik_letsencrypt_email: admin@example.com

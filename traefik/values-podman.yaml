@@ -1,0 +1,63 @@
+global:
+  podman:
+    enabled: true
+
+traefik:
+  deployment:
+    # -- Additional containers (e.g. for metric offloading sidecars)
+    additionalContainers:
+    # https://docs.datadoghq.com/developers/dogstatsd/unix_socket/?tab=host
+    # - name: socat-proxy
+    #   image: alpine/socat:1.0.5
+    #   args: ["-s", "-u", "udp-recv:8125", "unix-sendto:/socket/socket"]
+    #   volumeMounts:
+    #     - name: dsdsocket
+    #       mountPath: /socket
+    - name: podman-tunnel
+      image: kroniak/ssh-client:3.23
+      command:
+      - nc
+      - -ll
+      - -p
+      - "2375"
+      - -s
+      - 127.0.0.1
+      - -e
+      - ssh
+      - -F
+      - /ssh/config
+      - podman
+      securityContext:
+        # The image only has a passwd entry for nobody (65534).
+        runAsUser: 65534
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+          - ALL
+      volumeMounts:
+      - name: podman-ssh
+        mountPath: /ssh
+        readOnly: true
+    # -- Additional volumes available for use with initContainers and additionalContainers
+    # It supports templating. One can set it with values like name: '{{ .Release.Name }}-config'
+    additionalVolumes:
+    # - name: dsdsocket
+    #   hostPath:
+    #     path: /var/run/statsd-exporter
+    - name: podman-ssh
+      secret:
+        secretName: traefik-podman-ssh
+        defaultMode: 0440
+
+  # -- Additional arguments to be passed at Traefik's binary
+  # See [CLI Reference](https://docs.traefik.io/reference/static-configuration/cli/)
+  # Use curly braces to pass values: `helm install --set="additionalArguments={--providers.kubernetesingress.ingressclass=traefik-internal,--log.level=DEBUG}"`
+  additionalArguments:
+  - "--providers.docker.endpoint=tcp://127.0.0.1:2375"
+  - "--providers.docker.exposedbydefault=false"
+
+  # -- [Pod Security Context](https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#security-context)
+  # @default -- See _values.yaml_
+  podSecurityContext:
+    fsGroup: 65532

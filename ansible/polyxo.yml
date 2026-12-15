@@ -1,0 +1,21 @@
+---
+- name: Set up podman
+  hosts: polyxo
+  become: true
+  tags: podman
+  roles:
+    - role: podman
+
+- name: Deploy Traefik
+  hosts: polyxo
+  become: true
+  tags: traefik
+  roles:
+    - role: traefik-podman
+
+- name: Deploy whoami test app
+  hosts: polyxo
+  become: true
+  tags: whoami
+  roles:
+    - role: whoami-podman

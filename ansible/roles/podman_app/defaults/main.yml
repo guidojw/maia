@@ -1,0 +1,13 @@
+---
+# Name of the app, also the name of its container, required.
+podman_app_name: ""
+# Directory on the host that holds the compose file and the data of the app, required.
+podman_app_home: ""
+# Path of the compose template, required. Set it from role_path in the calling role.
+podman_app_compose_src: ""
+# Name of the container that has to run after the start.
+podman_app_container: "{{ podman_app_name }}"
+# Directories to create in the home directory.
+podman_app_directories: []
+# Files to create empty in the home directory, a list of path and mode.
+podman_app_files: []
