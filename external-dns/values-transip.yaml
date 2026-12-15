@@ -1,0 +1,36 @@
+external-dns:
+  # -- [Environment variables](https://kubernetes.io/docs/tasks/inject-data-application/define-environment-variable-container/) for the `external-dns` container.
+  env: []
+
+  # -- Extra [volumes](https://kubernetes.io/docs/concepts/storage/volumes/) for the `Pod`.
+  extraVolumes:
+  - name: transip-credentials
+    secret:
+      secretName: transip-credentials
+
+  provider:
+    # -- _ExternalDNS_ provider name; for the available providers and how to configure them see [README](https://github.com/kubernetes-sigs/external-dns/blob/master/charts/external-dns/README.md#providers).
+    name: webhook
+    webhook:
+      image:
+        # -- (string) Image repository for the `webhook` container.
+        repository: ghcr.io/lion7/external-dns-transip-webhook
+        # -- (string) Image tag for the `webhook` container.
+        tag: 0.1.1@sha256:c734991b6acb1f6ea1a76b569ecc8de9de3b0679e9e427e777b448df23a9e572
+      # -- [Environment variables](https://kubernetes.io/docs/tasks/inject-data-application/define-environment-variable-container/) for the `webhook` container.
+      env:
+      - name: TRANSIP_KEYFILE
+        value: /transip/privatekey
+      # -- Extra [volume mounts](https://kubernetes.io/docs/concepts/storage/volumes/) for the `webhook` container.
+      extraVolumeMounts:
+      - name: transip-credentials
+        mountPath: /transip
+        readOnly: true
+      # -- [Resources](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) for the `webhook` container.
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 128Mi

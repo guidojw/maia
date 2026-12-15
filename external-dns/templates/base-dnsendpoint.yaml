@@ -1,0 +1,31 @@
+{{- with .Values.global.base }}
+{{- if and .host .addresses }}
+{{- $ipv4 := list }}
+{{- $ipv6 := list }}
+{{- range .addresses }}
+{{- if contains ":" . }}
+{{- $ipv6 = append $ipv6 . }}
+{{- else if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$" . }}
+{{- $ipv4 = append $ipv4 . }}
+{{- else }}
+{{- fail (printf "global.base.addresses has to be IPv4 or IPv6 addresses, got %q" .) }}
+{{- end }}
+{{- end }}
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: base
+spec:
+  endpoints:
+  {{- with $ipv4 }}
+  - dnsName: {{ $.Values.global.base.host }}
+    recordType: A
+    targets: {{ toJson . }}
+  {{- end }}
+  {{- with $ipv6 }}
+  - dnsName: {{ $.Values.global.base.host }}
+    recordType: AAAA
+    targets: {{ toJson . }}
+  {{- end }}
+{{- end }}
+{{- end }}

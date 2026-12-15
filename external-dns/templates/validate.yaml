@@ -1,0 +1,13 @@
+{{- if not (index .Values "external-dns" "domainFilters") }}
+{{- fail "external-dns.domainFilters is required, otherwise ExternalDNS manages every zone of the account" }}
+{{- end }}
+{{- with .Values.global.podman }}
+{{- if and .hosts (not .targets) }}
+{{- fail "global.podman.targets is required when global.podman.hosts is set" }}
+{{- end }}
+{{- end }}
+{{- with .Values.global.base }}
+{{- if or (and .host (not .addresses)) (and .addresses (not .host)) }}
+{{- fail "global.base.host and global.base.addresses have to be set together" }}
+{{- end }}
+{{- end }}

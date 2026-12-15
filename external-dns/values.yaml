@@ -1,0 +1,47 @@
+global:
+  base:
+    # Name that gets the A and AAAA records, which the CNAME records of global.podman.targets and of the route annotations point to. Needs addresses.
+    host: ""
+    # IPv4 and IPv6 addresses of the name. Needs host.
+    addresses: []
+  podman:
+    # Hosts of containers on the Podman host, which Traefik discovers through labels. They are not Kubernetes objects, so they get a `DNSEndpoint`. Needs targets.
+    hosts: []
+    # Addresses or DNS name that the hosts point to. IPv4 and IPv6 addresses give A and AAAA records, a name gives a CNAME. Needs hosts.
+    targets: []
+
+external-dns:
+  # -- [Environment variables](https://kubernetes.io/docs/tasks/inject-data-application/define-environment-variable-container/) for the `external-dns` container.
+  env:
+  - name: CF_API_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: cloudflare-api-token
+        key: apiToken
+
+  # -- [Resources](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) for the `external-dns` container.
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+
+  # -- _Kubernetes_ resources to monitor for DNS entries.
+  sources:
+  - traefik-proxy
+  - crd
+
+  # -- (REQUIRED) How DNS records are synchronized between sources and providers; must be set explicitly to one of `create-only`, `sync`, or `upsert-only`.
+  policy: sync
+
+  # -- (string) Specify an identifier for this instance of _ExternalDNS_ when using a registry other than `noop`.
+  txtOwnerId: maia
+
+  # -- Limit possible target zones by domain suffixes.
+  domainFilters: []
+
+  provider:
+    # -- _ExternalDNS_ provider name; for the available providers and how to configure them see [README](https://github.com/kubernetes-sigs/external-dns/blob/master/charts/external-dns/README.md#providers).
+    name: cloudflare

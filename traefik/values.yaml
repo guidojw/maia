@@ -11,6 +11,8 @@ global:
     host: ""
     # Hosts that are passed through with TLS to the Traefik of the Podman host, which terminates TLS for them. Needs host.
     hosts: []
+    # Addresses that ExternalDNS points the passthrough hosts to, IPv4 and IPv6 addresses, or one DNS name for a CNAME. Empty creates no records.
+    targets: []
     # SSH user of the Podman host, required when enabled.
     user: ""
     # known_hosts line(s) of the Podman host, required when enabled.

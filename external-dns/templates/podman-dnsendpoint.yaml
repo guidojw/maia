@@ -1,0 +1,39 @@
+{{- with .Values.global.podman }}
+{{- if and .hosts .targets }}
+{{- $ipv4 := list }}
+{{- $ipv6 := list }}
+{{- $names := list }}
+{{- range .targets }}
+{{- if contains ":" . }}
+{{- $ipv6 = append $ipv6 . }}
+{{- else if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$" . }}
+{{- $ipv4 = append $ipv4 . }}
+{{- else }}
+{{- $names = append $names . }}
+{{- end }}
+{{- end }}
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: podman
+spec:
+  endpoints:
+  {{- range $host := .hosts }}
+  {{- with $ipv4 }}
+  - dnsName: {{ $host }}
+    recordType: A
+    targets: {{ toJson . }}
+  {{- end }}
+  {{- with $ipv6 }}
+  - dnsName: {{ $host }}
+    recordType: AAAA
+    targets: {{ toJson . }}
+  {{- end }}
+  {{- with $names }}
+  - dnsName: {{ $host }}
+    recordType: CNAME
+    targets: {{ toJson . }}
+  {{- end }}
+  {{- end }}
+{{- end }}
+{{- end }}
