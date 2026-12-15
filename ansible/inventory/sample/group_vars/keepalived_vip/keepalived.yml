@@ -1,0 +1,4 @@
+---
+# Virtual IPs shared by the hosts of the group, see the README.
+keepalived_vip: ""
+keepalived_vip6: ""

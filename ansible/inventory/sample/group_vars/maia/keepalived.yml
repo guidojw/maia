@@ -1,0 +1,5 @@
+---
+# Preferred holder of the VIP
+keepalived_priority: 100
+# The ping of the Traefik service, on the load balancer address of Traefik
+keepalived_health_check_command: "/usr/bin/curl -sf -o /dev/null http://<traefik load balancer address>:8080/ping"

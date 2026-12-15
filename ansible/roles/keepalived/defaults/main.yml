@@ -1,0 +1,40 @@
+---
+# Keepalived VIP configuration
+
+# Virtual IPs to manage, required, set in the group variables.
+keepalived_vip: ""
+keepalived_vip_netmask: "32"
+keepalived_vip6: ""
+keepalived_vip6_netmask: "128"
+# Link-local address that VRRP for IPv6 needs as the first address of the virtual router.
+keepalived_vip6_link_local: "fe80::250"
+
+# VRRP group settings
+keepalived_vrrp_group_id: "51"
+keepalived_vrrp_group_id_ipv6: "52"
+keepalived_router_id: "maia-vrrp"
+
+# Priority (100 = preferred master, lower = backup)
+# Override in group_vars
+keepalived_priority: 100
+
+# Network interface for VRRP
+keepalived_interface: "eth0"
+
+# Shared password of the VRRP group, required, set in the group variables.
+keepalived_auth_pass: ""
+
+# Health check command (must return 0 on success), checks the Traefik of the host itself.
+# The default is for a host that publishes the Traefik port 8080, override it per host.
+keepalived_health_check_command: "/usr/bin/curl -sf -o /dev/null http://127.0.0.1:8080/ping"
+keepalived_health_check_interval: 2
+keepalived_health_check_timeout: 1
+keepalived_health_check_rise: 2
+keepalived_health_check_fall: 3
+# Priority change when the health check fails. It has to be larger than the gap between the priorities, otherwise the failing host stays master.
+keepalived_health_check_weight: -60
+
+# Notification scripts (optional)
+keepalived_notify_master: ""
+keepalived_notify_backup: ""
+keepalived_notify_fault: ""

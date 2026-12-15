@@ -34,3 +34,15 @@ Without the Podman values nothing of this is deployed. To enable it, fetch the p
 - `global.podman.sshKey`: the private key of the tunnel, stored in the `traefik-podman-ssh` secret. Create and fetch it with `ansible-playbook -K maia.yml --tags ssh-tunnel` from the `ansible` directory, see [Tunnel key](../ansible/README.md#tunnel-key). The role writes it to `~/.ssh/traefik_podman_id_ed25519` on the machine that runs Ansible, with mode `0600`. Pass it with `--set-file`, not `--set`, so the file is read as it is, with its newlines. If the key changes, run the install command again.
 - Containers are only exposed when they have the label `traefik.enable=true`.
 - The containers get routable addresses on the `podman1` network of the rootful Podman on the Podman host. Maia reaches them through the static routes of `network_routes` in its network group variables and the forwarding that the `podman` role enables, see [Routes on maia](../ansible/README.md#routes-on-maia). A container needs the labels `traefik.docker.network=podman1` and `traefik.http.services.<name>.loadbalancer.server.port`, see the [whoami-podman role](../ansible/roles/whoami-podman/templates/docker-compose.yml.j2) for an example.
+
+## Floating address
+
+The `keepalived` role floats an IPv4 and an IPv6 address (the VIPs) between maia and polyxo, see [Floating address](../ansible/README.md#floating-address-keepalived). Polyxo's Traefik accepts traffic for them as soon as they are on polyxo. Maia's Traefik is a LoadBalancer service, so the VIPs are set as `externalIPs` in the `service.spec` of [values.yaml](values.yaml). The IPv4 VIP is in the file, and has to be the `keepalived_vip` of the Ansible inventory. The IPv6 VIP is a public address, so it is not in the file: add both addresses to the install command above, as `--set` replaces the whole list of the values:
+
+```sh
+--set "traefik.service.spec.externalIPs={<IPv4 VIP>,<IPv6 VIP>}"
+```
+
+The IPv6 VIP is the `keepalived_vip6` of the inventory, an address in the public prefix of `eth0`. The `type: LoadBalancer` of the chart stays, as Helm merges the `spec` value.
+
+While no host holds a VIP, nothing answers for that address and everything that points to it is unreachable. Traefik stays reachable on its load balancer addresses. Check that maia answers on the VIP while it holds it, for example with `curl -k --resolve <host>:443:<IPv4 VIP> https://<host>/`. Cilium reports external IPs as enabled on this cluster (`cilium-dbg status --verbose`), but I have not tested traffic to a VIP on maia's `eth0`.

@@ -156,17 +156,22 @@ Run it with `ansible-playbook -K ambrosia.yml`. The role adds the Lierfang repos
 
 # Podman host (polyxo)
 
-`polyxo.yml` sets up `polyxo`, a Debian host that runs rootful Podman. It runs its own Traefik, and maia's Traefik discovers the containers on it through a tunnel, see the [Traefik README](../traefik/README.md#podman-provider).
+`polyxo.yml` sets up `polyxo`, a Debian host that runs rootful Podman. It runs its own Traefik, shares a floating address with maia ([Floating address](#floating-address-keepalived)), and maia's Traefik discovers the containers on it through a tunnel, see the [Traefik README](../traefik/README.md#podman-provider).
 
 Add the host to `inventory/my_cluster/hosts.ini`:
 
 ```ini
 [polyxo]
 <polyxo>
+
+[keepalived_vip:children]
+maia
+polyxo
 ```
 
 Run all plays with `ansible-playbook -K polyxo.yml`, or one of them with its tag:
 
+- `keepalived`: the floating address, see [Floating address](#floating-address-keepalived).
 - `podman`: Podman and what the containers need, see [Podman](#podman).
 - `traefik`: the `traefik-podman` role, polyxo's own Traefik in Podman.
 - `whoami`: the `whoami-podman` role, a test app, see [Test app](#test-app-whoami).
@@ -221,3 +226,73 @@ curl --resolve <host>:80:<address of the Traefik> http://<host>/
 ```
 
 The router listens on the `web` entrypoint, plain HTTP, because maia's TLS option rejects hosts without a certificate. The labels it sets are the pattern for other apps on polyxo: `traefik.enable=true`, a router rule and entrypoint, `traefik.docker.network=podman1` and `traefik.http.services.<name>.loadbalancer.server.port` with the port of the container.
+
+## Floating address (keepalived)
+
+The `keepalived` role manages a floating virtual IP pair (VIP), one IPv4 and one IPv6 address, for the Traefik failover between maia (k3s) and polyxo (Podman). Point the DNS records of the apps to the VIPs.
+
+- **VIPs:** `keepalived_vip` and `keepalived_vip6` in `inventory/my_cluster/group_vars/keepalived_vip/keepalived.yml`, required. Copy `inventory/sample/group_vars/keepalived_vip/keepalived.yml` there and set them, the role fails without them. They have to be free addresses in the subnet and the IPv6 prefix of `eth0`, outside the DHCP pool, as both hosts are on that network.
+- **Preferred:** maia (priority 100, `keepalived_priority` in `inventory/my_cluster/group_vars/maia/keepalived.yml`)
+- **Fallback:** polyxo (priority 50, `inventory/my_cluster/group_vars/polyxo/keepalived.yml`)
+- **Health check:** `keepalived_health_check_command`, the `/ping` of the Traefik of the host itself. The default is for polyxo, which publishes Traefik port 8080. Maia sets its own in `group_vars/maia/keepalived.yml`, on the load balancer address of its Traefik.
+- **Failover:** automatic when the master becomes unhealthy
+
+```
+┌──────────────────────────────────────────┐
+│          Clients / Router                │
+│      (point the host names to the VIP)   │
+└──────────────────┬───────────────────────┘
+                   │
+                   ▼
+         ┌─────────────────┐
+         │       VIP       │  ◄── Floating VIP
+         │   (keepalived)  │      (owns active)
+         └────────┬────────┘
+            ┌─────┴─────┐
+            ▼           ▼
+      ┌────────────┐  ┌────────────────┐
+      │    Maia    │  │     Polyxo     │
+      │ (Preferred)│  │   (Fallback)   │
+      │ Prio: 100  │  │    Prio: 50    │
+      ├────────────┤  ├────────────────┤
+      │ Traefik    │  │ Traefik        │
+      │ (k3s)      │  │ (Podman)       │
+      └────────────┘  └────────────────┘
+```
+
+Both nodes start in the `BACKUP` state and the priority decides, so a recovered maia takes the VIPs back. The IPv4 and the IPv6 address are two VRRP instances with the same priorities and the same health check, so they move together in practice. They are not in a sync group, as keepalived ignores a weighted health check there. The VRRP instance of IPv6 has no authentication, as VRRP for IPv6 has none, and its first address is the link-local `keepalived_vip6_link_local`, as VRRP for IPv6 requires. The group variables hold the VIPs and their netmasks, the VRRP group IDs and router ID, the health check and the shared authentication password.
+
+Each Traefik has to accept traffic for the VIPs. Polyxo's Traefik publishes ports 80 and 443 on all addresses of the host, so it does as soon as the VIPs are on polyxo. Maia's Traefik is a LoadBalancer service, so the VIPs are set as `externalIPs` in its values and install command, see the [Traefik README](../traefik/README.md#floating-address). Cilium reports external IPs as enabled, but traffic to a VIP on maia's `eth0` has not been tested, so test `curl -k https://<VIP>` while maia holds the VIP.
+
+Deploy it on both hosts:
+
+```sh
+ansible-playbook -K maia.yml polyxo.yml --tags keepalived
+```
+
+Verify it:
+
+```sh
+# On both nodes
+systemctl status keepalived
+journalctl -u keepalived -f
+
+# The VIPs answer from any client
+ping <IPv4 VIP>
+ping -6 <IPv6 VIP>
+
+# On the node that owns them
+ip addr show eth0 | grep -E "<IPv4 VIP>|<IPv6 VIP>"
+```
+
+To simulate a failover, stop keepalived on maia (`systemctl stop keepalived`), check that polyxo has the VIPs (`ip addr show eth0`), then start it again. The VIPs return to maia, as its priority is higher.
+
+The health check is a `vrrp_script` that runs every 2 seconds, needs 2 successes in a row to be healthy (`rise`) and 3 failures in a row to be unhealthy (`fall`), and lowers the priority by 60 (`keepalived_health_check_weight`) when it fails. The weight has to be larger than the gap between the priorities (100 and 50), otherwise a failing maia stays master. If Traefik is down, keepalived lowers the priority and the VIPs move. It only checks the Traefik of its own node, not the tunnel or the containers behind it. The check calls the `/ping` endpoint of Traefik (`--ping`), which the compose file of polyxo enables and the chart of maia has on. I have not run it on either host, so test the command of each host by hand first, as the load balancer address of maia may not answer from the node itself. If the check fails on both hosts, polyxo drops to a priority of 1 and maia to 40, so the VIPs stay on maia and the failover only triggers when maia fails and polyxo is healthy.
+
+Customise it in the group variables with `keepalived_vip`, `keepalived_vip6`, `keepalived_health_check_command`, and the notification scripts `keepalived_notify_master`, `keepalived_notify_backup` and `keepalived_notify_fault`. The priority of a host is in the group variables of its group (`group_vars/maia/keepalived.yml`), as `host_vars` files only apply to hosts with their name, and the hosts here are IP addresses. That is right while each group has one host. A second host in a group would share the priority and health check of the group, so give it a `host_vars` file named after its inventory entry, for example `host_vars/<ip address>.yml`.
+
+Troubleshooting:
+
+- **VIP not on the master:** check that keepalived runs, test the config with `keepalived -t`, check the health check with the command of the host (`keepalived_health_check_command`), and compare the VRRP group IDs in `/etc/keepalived/keepalived.conf`.
+- **High failover rate:** raise `keepalived_health_check_rise`, or `keepalived_health_check_timeout` on a slow network.
+- **Both nodes claim the VIP:** check that the nodes reach each other, as VRRP heartbeats use protocol 112, which a firewall may drop, then restart keepalived on both.

@@ -1,0 +1,40 @@
+---
+- name: Install keepalived package
+  ansible.builtin.apt:
+    name: keepalived
+    state: present
+    update_cache: yes
+  register: keepalived_install
+
+- name: Ensure keepalived is stopped before configuration
+  ansible.builtin.systemd:
+    name: keepalived
+    state: stopped
+    enabled: false
+  when: keepalived_install.changed
+
+- name: Create keepalived configuration
+  ansible.builtin.template:
+    src: keepalived.conf.j2
+    dest: /etc/keepalived/keepalived.conf
+    mode: '0644'
+    backup: yes
+  notify: Restart keepalived
+
+- name: Restart keepalived when the configuration changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start keepalived service
+  ansible.builtin.systemd:
+    name: keepalived
+    state: started
+    enabled: true
+
+- name: Verify keepalived is running
+  ansible.builtin.systemd:
+    name: keepalived
+  register: keepalived_status
+
+- name: Display keepalived status
+  ansible.builtin.debug:
+    msg: "keepalived is {{ keepalived_status.status.ActiveState }}"
