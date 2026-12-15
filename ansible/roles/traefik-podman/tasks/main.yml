@@ -1,0 +1,21 @@
+---
+- name: Set the path of the Traefik compose template
+  ansible.builtin.set_fact:
+    traefik_compose_src: "{{ role_path }}/templates/docker-compose.yml.j2"
+
+- name: Deploy Traefik
+  ansible.builtin.include_role:
+    name: podman_app
+  vars:
+    podman_app_name: traefik
+    podman_app_home: "{{ traefik_home }}"
+    podman_app_compose_src: "{{ traefik_compose_src }}"
+    podman_app_directories:
+      - dynamic
+    podman_app_files:
+      - path: acme.json
+        mode: '0600'
+
+- name: Display Traefik status
+  ansible.builtin.debug:
+    msg: "Traefik deployed at http://{{ ansible_default_ipv4.address }}:{{ traefik_dashboard_port }}/dashboard/"

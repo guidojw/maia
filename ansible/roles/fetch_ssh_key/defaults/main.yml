@@ -1,0 +1,5 @@
+---
+# Path of the private key on the host, required.
+fetch_ssh_key_src: ""
+# Path on the machine that runs Ansible that the key is fetched to, required.
+fetch_ssh_key_dest: ""

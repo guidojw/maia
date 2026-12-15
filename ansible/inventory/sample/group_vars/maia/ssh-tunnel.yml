@@ -1,0 +1,4 @@
+---
+# Remote (target) configuration - set in group_vars or inventory
+ssh_tunnel_remote_host: ""
+ssh_tunnel_remote_user: ""

@@ -13,3 +13,14 @@
     group: root
     mode: "0600"
   notify: Apply netplan
+  when: vlans is defined
+
+- name: Deploy netplan static routes
+  ansible.builtin.template:
+    src: templates/routes-netplan.yaml.j2
+    dest: /etc/netplan/70-routes.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Apply netplan
+  when: network_routes is defined and network_routes | length > 0

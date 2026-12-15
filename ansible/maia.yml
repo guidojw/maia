@@ -2,27 +2,39 @@
 - name: Configure kernel settings
   hosts: maia
   become: true
+  tags: sysctl
   roles:
     - role: sysctl
 
 - name: Set up network
   hosts: maia
   become: true
+  tags: network
   roles:
     - role: network
 
+- name: Set up Traefik SSH tunnel to polyxo
+  hosts: maia
+  become: true
+  tags: ssh-tunnel
+  roles:
+    - role: ssh-tunnel
+
 - name: Run k3s-ansible playbook
   become: true
+  tags: k3s
   import_playbook: collections/ansible_collections/techno_tim/k3s_ansible/site.yml
 
 - name: Set up NVIDIA GPU
   hosts: maia
   become: true
+  tags: nvidia
   roles:
     - role: nvidia
       when: nvidia_gpu | default(false)
 
 - name: Configure k3s cluster
   hosts: maia
+  tags: k3s_post
   roles:
     - role: k3s_post

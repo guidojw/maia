@@ -1,0 +1,52 @@
+---
+- name: Create SSH directory for tunnel user
+  ansible.builtin.file:
+    path: "{{ ssh_tunnel_key_path | dirname }}"
+    state: directory
+    mode: '0700'
+    owner: "{{ ssh_tunnel_user }}"
+    group: "{{ ssh_tunnel_user }}"
+  become: yes
+
+- name: Generate SSH keypair
+  community.crypto.openssh_keypair:
+    path: "{{ ssh_tunnel_key_path }}"
+    type: ed25519
+    owner: "{{ ssh_tunnel_user }}"
+    group: "{{ ssh_tunnel_user }}"
+    mode: '0600'
+    force: no
+  become: yes
+  register: ssh_tunnel_key
+
+- name: Read public key
+  ansible.builtin.slurp:
+    src: "{{ ssh_tunnel_key_path }}.pub"
+  register: ssh_tunnel_public_key
+  become: yes
+
+- name: Add public key to remote authorized_keys
+  ansible.posix.authorized_key:
+    user: "{{ ssh_tunnel_remote_user }}"
+    key: "{{ ssh_tunnel_public_key['content'] | b64decode | trim }}"
+    key_options: "{{ ssh_tunnel_key_options }}"
+    state: present
+  delegate_to: "{{ ssh_tunnel_remote_host }}"
+  become: no
+
+- name: Fetch the private key
+  ansible.builtin.import_role:
+    name: fetch_ssh_key
+  vars:
+    fetch_ssh_key_src: "{{ ssh_tunnel_key_path }}"
+    fetch_ssh_key_dest: "{{ ssh_tunnel_key_dest }}"
+  tags: ssh-tunnel-key
+
+- name: Display tunnel setup summary
+  ansible.builtin.debug:
+    msg: |
+      SSH tunnel configured:
+      - Local: {{ ssh_tunnel_user }}@{{ ansible_hostname }}:{{ ssh_tunnel_key_path }}
+      - Remote: {{ ssh_tunnel_remote_user }}@{{ ssh_tunnel_remote_host }}
+      - Command restriction: {{ ssh_tunnel_key_options }}
+      - Key for Helm: --set-file global.podman.sshKey={{ ssh_tunnel_key_dest }}

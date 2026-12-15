@@ -1,0 +1,29 @@
+version: '3.8'
+
+services:
+  whoami:
+    image: {{ whoami_image }}
+    container_name: whoami
+    restart: always
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+    mem_limit: 32m
+    command:
+      - "--port=8080"
+    networks:
+      - podman1
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.whoami.rule=Host(`{{ whoami_host }}`)"
+      # Test app on plain HTTP, as maia's TLS option rejects names without a certificate.
+      - "traefik.http.routers.whoami.entrypoints=web"
+      - "traefik.docker.network=podman1"
+      - "traefik.http.services.whoami.loadbalancer.server.port=8080"
+
+networks:
+  podman1:
+    external: true

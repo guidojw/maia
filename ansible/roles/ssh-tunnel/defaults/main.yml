@@ -1,0 +1,17 @@
+---
+# SSH tunnel configuration
+# Override these variables to customize for different use cases
+
+# Local (source) configuration
+# Owner of the key on the host, only Ansible reads it.
+ssh_tunnel_user: "root"
+ssh_tunnel_key_path: "/var/lib/traefik/.ssh/podman_id_ed25519"
+# Where the private key is fetched to on the machine that runs Ansible, to pass it to Helm.
+ssh_tunnel_key_dest: "{{ lookup('env', 'HOME') }}/.ssh/traefik_podman_id_ed25519"
+
+# Remote (target) configuration, required, set in the group variables.
+ssh_tunnel_remote_host: ""
+ssh_tunnel_remote_user: ""
+# Podman socket on the remote host, the only thing the key can reach.
+ssh_tunnel_remote_socket: "/run/podman/podman.sock"
+ssh_tunnel_key_options: "restrict,command=\"socat stdio UNIX-CONNECT:{{ ssh_tunnel_remote_socket }}\""

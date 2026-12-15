@@ -17,3 +17,20 @@ Install or upgrade with:
 ```sh
 helm upgrade --install --atomic -n traefik --set "traefik.ingressRoute.dashboard.matchRule=Host(\`<host>\`) && (PathPrefix(\`/dashboard\`) || PathPrefix(\`/api\`))" --set global.ingressHost=<host> --set "global.legacyUrls={<host>,<host>}" traefik traefik
 ```
+
+## Podman provider
+
+Optional. Traefik discovers the containers of a remote Podman host with the Docker provider. The `podman-tunnel` sidecar listens on `127.0.0.1:2375`, which only the containers of the Traefik pod can reach, and passes every connection over SSH to the Podman socket of the host. The SSH key on the host only runs a forced `socat` to that socket, so it gives no shell and no port forwarding. The Traefik image has no SSH client, which is why the tunnel runs in a sidecar.
+
+Without the Podman values nothing of this is deployed. To enable it, fetch the private key of the tunnel and the host key of the Podman host as described below, and add the following to the install command above:
+
+```sh
+-f values-podman.yaml --set global.podman.host=<podman-host> --set global.podman.user=<podman-user> --set "global.podman.knownHosts=$(ssh-keyscan -t ed25519 <podman-host> 2>/dev/null)" --set-file global.podman.sshKey=$HOME/.ssh/traefik_podman_id_ed25519
+```
+
+- [values-podman.yaml](values-podman.yaml): sets `global.podman.enabled`, adds the sidecar and the Docker provider arguments. Rendering fails if `host`, `user`, `knownHosts` or `sshKey` is missing.
+- `global.podman.host` and `global.podman.user`: SSH host and user of the Podman host. The socket path is set by `ssh_tunnel_remote_socket` in the [ssh-tunnel role](../ansible/roles/ssh-tunnel/defaults/main.yml).
+- `global.podman.knownHosts`: the `known_hosts` line of the Podman host, which the sidecar needs to accept the host, as it checks the host key strictly. Get it with `ssh-keyscan -t ed25519 <podman-host>`. The `2>/dev/null` hides the comment line that `ssh-keyscan` prints, so only the key line is passed. It trusts whatever key answers, so compare the fingerprint first: run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the Podman host and `ssh-keyscan -t ed25519 <podman-host> | ssh-keygen -lf -` on your machine. To check it once and pass it from a file, save the output of `ssh-keyscan` and use `--set-file global.podman.knownHosts=<file>`.
+- `global.podman.sshKey`: the private key of the tunnel, stored in the `traefik-podman-ssh` secret. Create and fetch it with `ansible-playbook -K maia.yml --tags ssh-tunnel` from the `ansible` directory, see [Tunnel key](../ansible/README.md#tunnel-key). The role writes it to `~/.ssh/traefik_podman_id_ed25519` on the machine that runs Ansible, with mode `0600`. Pass it with `--set-file`, not `--set`, so the file is read as it is, with its newlines. If the key changes, run the install command again.
+- Containers are only exposed when they have the label `traefik.enable=true`.
+- The containers get routable addresses on the `podman1` network of the rootful Podman on the Podman host. Maia reaches them through the static routes of `network_routes` in its network group variables and the forwarding that the `podman` role enables, see [Routes on maia](../ansible/README.md#routes-on-maia). A container needs the labels `traefik.docker.network=podman1` and `traefik.http.services.<name>.loadbalancer.server.port`, see the [whoami-podman role](../ansible/roles/whoami-podman/templates/docker-compose.yml.j2) for an example.

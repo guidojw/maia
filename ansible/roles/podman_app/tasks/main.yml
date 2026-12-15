@@ -1,0 +1,59 @@
+---
+- name: Check that the app is set
+  ansible.builtin.assert:
+    that:
+      - podman_app_name | length > 0
+      - podman_app_home | length > 0
+      - podman_app_compose_src | length > 0
+    fail_msg: podman_app_name, podman_app_home and podman_app_compose_src are required
+
+- name: Create {{ podman_app_name }} home directory
+  ansible.builtin.file:
+    path: "{{ podman_app_home }}"
+    state: directory
+    mode: '0755'
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+
+- name: Create {{ podman_app_name }} directories
+  ansible.builtin.file:
+    path: "{{ podman_app_home }}/{{ item }}"
+    state: directory
+    mode: '0755'
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+  loop: "{{ podman_app_directories }}"
+
+- name: Create {{ podman_app_name }} files
+  ansible.builtin.file:
+    path: "{{ podman_app_home }}/{{ item.path }}"
+    state: touch
+    mode: "{{ item.mode }}"
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    access_time: preserve
+    modification_time: preserve
+  loop: "{{ podman_app_files }}"
+
+- name: Deploy {{ podman_app_name }} docker-compose file
+  ansible.builtin.template:
+    src: "{{ podman_app_compose_src }}"
+    dest: "{{ podman_app_home }}/docker-compose.yml"
+    mode: '0644'
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+
+- name: Start {{ podman_app_name }} with podman-compose
+  ansible.builtin.command:
+    cmd: podman-compose -f {{ podman_app_home }}/docker-compose.yml up -d
+  become: yes
+  register: podman_app_start
+  changed_when: "'Starting' in podman_app_start.stdout or 'Created' in podman_app_start.stdout"
+
+- name: Check if the {{ podman_app_name }} container is running
+  ansible.builtin.command:
+    cmd: podman ps --filter name={{ podman_app_container }} --format json
+  become: yes
+  register: podman_app_running
+  changed_when: false
+  failed_when: podman_app_running.stdout == '[]'

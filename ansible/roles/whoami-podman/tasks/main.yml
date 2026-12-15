@@ -1,0 +1,21 @@
+---
+- name: Check that the host name is set
+  ansible.builtin.assert:
+    that: whoami_host | length > 0
+    fail_msg: whoami_host is required
+
+- name: Set the path of the whoami compose template
+  ansible.builtin.set_fact:
+    whoami_compose_src: "{{ role_path }}/templates/docker-compose.yml.j2"
+
+- name: Deploy whoami
+  ansible.builtin.include_role:
+    name: podman_app
+  vars:
+    podman_app_name: whoami
+    podman_app_home: "{{ whoami_home }}"
+    podman_app_compose_src: "{{ whoami_compose_src }}"
+
+- name: Display whoami URL
+  ansible.builtin.debug:
+    msg: "whoami runs on the podman1 network and is routed for {{ whoami_host }}"

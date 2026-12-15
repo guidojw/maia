@@ -3,6 +3,18 @@ global:
   ingressHost: ""
   # Hosts routed to the legacy Traefik.
   legacyUrls: []
+  # Podman host (polyxo) whose containers Traefik discovers.
+  podman:
+    # Enable the Podman provider, set by values-podman.yaml.
+    enabled: false
+    # SSH host of the Podman host, required when enabled.
+    host: ""
+    # SSH user of the Podman host, required when enabled.
+    user: ""
+    # known_hosts line(s) of the Podman host, required when enabled.
+    knownHosts: ""
+    # Private SSH key of the Podman host user, required when enabled.
+    sshKey: ""
 
 traefik:
   # Default values for Traefik
