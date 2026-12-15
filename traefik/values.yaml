@@ -7,8 +7,10 @@ global:
   podman:
     # Enable the Podman provider, set by values-podman.yaml.
     enabled: false
-    # SSH host of the Podman host, required when enabled.
+    # SSH host of the Podman host, required when enabled. Also the address that hosts are passed through to, an IPv4 address or DNS name.
     host: ""
+    # Hosts that are passed through with TLS to the Traefik of the Podman host, which terminates TLS for them. Needs host.
+    hosts: []
     # SSH user of the Podman host, required when enabled.
     user: ""
     # known_hosts line(s) of the Podman host, required when enabled.

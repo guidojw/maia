@@ -4,4 +4,13 @@ traefik_image: docker.io/library/traefik:v3.8.0
 traefik_dashboard_port: 8080
 traefik_http_port: 80
 traefik_https_port: 443
-traefik_letsencrypt_email: admin@example.com
+# Addresses whose X-Forwarded-* headers the HTTPS entrypoint trusts, such as maia when it passes a host through. Empty trusts none.
+traefik_forwarded_headers_trusted_ips: []
+# Hosts that Traefik routes to something that is not a container, such as a VM. A list of name, host, address and an optional port (default 80), plain HTTP to the address.
+traefik_routes: []
+# Lego DNS provider for the certificates, such as transip. Empty uses the HTTP challenge.
+traefik_acme_dns_provider: ""
+# Environment variables of the DNS provider, such as TRANSIP_ACCOUNT_NAME, kept in a file that only root reads.
+traefik_acme_env: {}
+# Files of the DNS provider, a map of the file name to the path on the machine that runs Ansible. They are mounted read-only in /run/secrets of the container.
+traefik_acme_secrets: {}

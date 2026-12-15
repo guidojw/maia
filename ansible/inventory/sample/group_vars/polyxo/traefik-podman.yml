@@ -1,0 +1,22 @@
+---
+# Addresses whose X-Forwarded-* headers the HTTPS entrypoint trusts, such as the address of maia on eth0
+traefik_forwarded_headers_trusted_ips: []
+# Hosts routed to something that is not a container, such as a VM, with a name, host, address and optional port, for example:
+# traefik_routes:
+#   - name: homeassistant
+#     host: <host>
+#     address: <address of the VM>
+#     port: 8123
+traefik_routes: []
+# Lego DNS provider for the certificates, empty uses the HTTP challenge. For TransIP:
+# traefik_acme_dns_provider: transip
+# traefik_acme_env:
+#   TRANSIP_ACCOUNT_NAME: <account name>
+#   TRANSIP_PRIVATE_KEY_PATH: /run/secrets/transip.key
+# traefik_acme_secrets:
+#   transip.key: <path of the private key on this machine>
+traefik_acme_dns_provider: ""
+# Environment variables of the DNS provider, keep the values in a vault
+traefik_acme_env: {}
+# Files of the DNS provider, file name in the container to the path on this machine
+traefik_acme_secrets: {}
