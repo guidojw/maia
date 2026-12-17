@@ -16,7 +16,7 @@ dependencies:
   version: 1.9.0
 - name: prowlarr
   repository: oci://ghcr.io/m0nsterrr/helm-charts
-  version: 3.8.5
+  version: 4.0.0
 - name: qbittorrent
   repository: oci://ghcr.io/m0nsterrr/helm-charts
   version: 7.1.3
@@ -32,5 +32,5 @@ dependencies:
 - name: sonarr
   repository: oci://ghcr.io/m0nsterrr/helm-charts
   version: 2.2.3
-digest: sha256:a5b35aea65ef275f6b97ad617fd3bae8e24286d154daa15fc49fcb8357be8686
-generated: "2026-12-11T18:14:59.288830105+01:00"
+digest: sha256:6cde8f90d5af600a146e6e2e7140485d36d42fa9fe2a31275bb077f3876f9999
+generated: "2026-12-15T23:15:19.580391739Z"
