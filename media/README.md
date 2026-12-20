@@ -253,6 +253,41 @@ These connections are not needed for the apps to work, but make them more conven
 8. **SABnzbd, Usenet server:** port-forward SABnzbd (`kubectl port-forward -n <namespace> svc/sabnzbd 8080:80`), open `http://localhost:8080`, add the server of your Usenet provider in the wizard or under `Config > Servers` and add Usenet indexers in Prowlarr. SABnzbd keeps the server and its API key in `sabnzbd.ini` on the config volume. The downloads go to `/data/usenet/incomplete` and `/data/usenet/complete`, with the categories `movies` and `tv` as subdirectories of the latter (`sabnzbd.config`).
 9. **Sonarr and Radarr, SABnzbd:** add SABnzbd under `Settings > Download Clients` with host `sabnzbd`, port `80`, SSL off, the API key from `Config > General` in SABnzbd and the category `tv` respectively `movies`, enable `Remove Completed` and test the connection. Sonarr and Radarr import from the path SABnzbd reports, which is the same in all pods.
 
+## Import a Netflix viewing history into the Plex cloud
+
+Optional. Plex builds its Discover recommendations from the watch history of the plex.tv account, and that history only has the titles you watched in a library. [plex-cloud-netflix-history.py](scripts/plex-cloud-netflix-history.py) marks the titles of a `NetflixViewingHistory.csv` as watched in the plex.tv catalogue, also when they are not in any library. It needs `kubectl` access to the Plex pod and a `python3` with the `ssl` module (on a machine where `python3` has none, run it with `/usr/bin/python3`). Add `--namespace <namespace>` before the command if it is not `media`.
+
+Put the CSV at `media/netflix-history/NetflixViewingHistory.csv`. The results go to `media/netflix-history/cloud-import/`, which is the default of the options `--csv` and `--out`. The directory holds your viewing history and a large cache, so Git ignores it (`.gitignore`) and Helm leaves it out of the chart (`media/.helmignore`).
+
+- **No dates:** the cloud ignores a date, every title is watched at the moment of `apply` (a `viewedAt` was tried and ignored).
+- **Account level only:** the titles show in the apps through plex.tv (Discover and the watch history of the account) but not as watched items in your own libraries.
+- **Token:** it needs the token of the plex.tv account, from the `PLEX_TOKEN` environment variable, or for the owner of the server from `Preferences.xml` in the Plex pod, which the script reads itself. The token is never printed. Other users need their own token, as the token of the owner only works for the owner's account.
+- **Watch state sync:** the account has `view_state_sync` enabled, which is what lets the watched state of a server reach plex.tv.
+
+1. Match the history. It only searches the catalogue and writes `report.csv` (every row with its status), `not-applied.csv` (the rows that will not be marked, with the reason) and `marks.json`, and takes around 20 minutes for 3,800 rows. Titles that are in a library of the server are skipped, as the server reports their watched state itself, `--no-skip-library` turns that off. It is safe to run again, the searches are cached in the output directory:
+
+   ```sh
+   /usr/bin/python3 media/scripts/plex-cloud-netflix-history.py plan
+   ```
+
+2. Read `report.csv`. A movie that has several matches in the catalogue (remakes, same title) is `ambiguous` and not marked, as the Netflix export has no year. Episodes are matched by title, by `Episode N` and by the season label, also when the catalogue calls a season `Part 3`. Rows that did not match are not marked.
+
+3. Try a few titles, then mark the rest. `apply` skips what is watched already and can be run again after an interruption. It keeps what it did in `applied.json`:
+
+   ```sh
+   /usr/bin/python3 media/scripts/plex-cloud-netflix-history.py apply --limit 20 --yes
+   /usr/bin/python3 media/scripts/plex-cloud-netflix-history.py apply --yes
+   ```
+
+4. To undo it, mark the titles that `apply` marked as unwatched again. Titles that were watched before are left alone. The cloud keeps a last-viewed time on an unmarked title:
+
+   ```sh
+   /usr/bin/python3 media/scripts/plex-cloud-netflix-history.py undo --yes
+   ```
+
+- Every person on the server has their own Plex account, so run it per person with their own CSV, token and output directory, for example `--csv media/netflix-history/<name>.csv --out media/netflix-history/<name>` for each command, and `PLEX_TOKEN` set to their token.
+- Tested: the matching and `apply` on a full history (2,872 titles, a sample of 12 was checked in the cloud), and by hand one past-date mark and one undo of a single title. The bulk `undo` has not been run, and I do not know whether Plex changes its recommendations after it.
+
 ## Connection details
 
 The arrows in the overview at the top, per connection. All connections use the service names and the service ports (`80`, `32400` for Plex, `8096` for Jellyfin), not the container ports of the apps, and are allowed by the NetworkPolicy, as every app only accepts traffic from the media pods and Traefik (Plex also from `media.plexAllowedCidrs`).
