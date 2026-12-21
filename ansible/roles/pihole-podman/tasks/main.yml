@@ -29,6 +29,11 @@
     pihole_listening_mode: "{{ pihole_chart.extraEnvVars.FTLCONF_dns_listeningMode }}"
     pihole_ftl: "{{ pihole_chart.ftl | dict2items | rejectattr('key', 'in', pihole_skipped_ftl_keys) | items2dict }}"
 
+- name: Add the IPv6 reverse servers
+  ansible.builtin.set_fact:
+    pihole_ftl: "{{ pihole_ftl | combine({'dns_revServers': pihole_ftl.dns_revServers ~ ';' ~ pihole_rev_servers_ipv6}) }}"
+  when: pihole_rev_servers_ipv6 | length > 0
+
 - name: Read the hash of the application password from the cluster
   ansible.builtin.command:
     argv:

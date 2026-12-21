@@ -52,6 +52,10 @@ jobs:
 
       - name: Helm install Pi-hole
         run: |
+          REV_SERVERS="$(sed -n 's/^ *dns_revServers: //p' pihole/values.yaml)"
+          if [ -n "$REV_SERVERS_IPV6" ]; then
+            REV_SERVERS="$REV_SERVERS;$REV_SERVERS_IPV6"
+          fi
           helm upgrade pihole pihole \
             --atomic \
             --timeout 15m \
@@ -59,9 +63,11 @@ jobs:
             -n pihole \
             -f pihole/values.yaml \
             --set "pihole.serviceDns.loadBalancerIPv6=$PIHOLE_IPV6" \
+            --set-string "pihole.ftl.dns_revServers=${REV_SERVERS//,/\\,}" \
             --set-string "pihole.ftl.dns_cnameRecords=$CNAME_RECORDS" \
             --set "pihole.ingressHost=$INGRESS_HOST"
         env:
           PIHOLE_IPV6: ${{ secrets.PIHOLE_IPV6 }}
+          REV_SERVERS_IPV6: ${{ secrets.PIHOLE_REV_SERVERS_IPV6 }}
           CNAME_RECORDS: ${{ steps.get_cname_records.outputs.cname_records }}
           INGRESS_HOST: ${{ steps.get_host.outputs.ingress_host }}

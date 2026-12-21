@@ -18,6 +18,13 @@ helm upgrade --install --atomic --timeout 15m --dependency-update -n pihole --se
 
 - `pihole.ftl.dns_cnameRecords`: the CNAME records, as `name,target` pairs separated by `;`. Use `--set-string`, and escape the commas as `\,`, as Helm splits a `--set` and a `--set-string` at a comma. Leave it out to have no CNAME records.
 - `pihole.ftl.dns_hosts`: the local DNS records, `192.168.1.250 pandora.lan` in [values.yaml](values.yaml).
+- `pihole.ftl.dns_revServers`: the reverse DNS servers, `true,<subnet>,<router address>` entries separated by `;`, so that the Pi-hole resolves the names of the clients on the router. [values.yaml](values.yaml) has the IPv4 subnets of the DHCP networks. Your IPv6 subnets are not in the file, as the prefix is personal and can change. A Helm value is one string, so to add them pass the whole list with `--set-string`, the entries of the file followed by yours, with the commas escaped as `\,`:
+
+  ```sh
+  --set-string "pihole.ftl.dns_revServers=true\,192.168.1.0/24\,192.168.1.1;true\,<IPv6 subnet>\,<router IPv6 address>"
+  ```
+
+  The [workflow](../.github/workflows/install-pihole.yml) takes the IPv4 entries from `values.yaml` and appends the secret `PIHOLE_REV_SERVERS_IPV6`, in the form `true,<subnet>,<router IPv6 address>;true,<subnet>,<router IPv6 address>`. Leave the secret empty or unset to have no IPv6 entries. For the secondary, set `pihole_rev_servers_ipv6` to the same entries in the Ansible inventory.
 
 ## Secondary Pi-hole
 
