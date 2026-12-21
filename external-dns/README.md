@@ -22,12 +22,12 @@ Which address the record points to depends on the route, for example the floatin
 The hosts of the Podman host (polyxo) come from two places:
 
 - **Passthrough hosts**, such as Home Assistant, are `IngressRouteTCP` objects of the [traefik chart](../traefik/README.md#passthrough-to-the-podman-host), so the `traefik-proxy` source reads them. Set `global.podman.targets` on the traefik chart, which adds the `external-dns.kubernetes.io/target` annotation.
-- **Container hosts**, such as whoami, are discovered by Traefik through labels and are no Kubernetes objects, so no source can read them. `global.podman.hosts` lists them and the chart creates a `DNSEndpoint` that the `crd` source reads. With `global.podman.targets`, an A record is created for every IPv4 target, an AAAA record for every IPv6 target and a CNAME record for a name. Hosts without targets fail the render, and both empty (the default) create nothing.
+- **Container hosts**, such as whoami and the passthrough hosts that [traefik-kop](../ansible/README.md#routes-from-maia-to-polyxo-traefik-kop) publishes, are discovered by Traefik through labels and are no Kubernetes objects, so no source can read them. `global.podman.hosts` lists them and the chart creates a `DNSEndpoint` that the `crd` source reads. With `global.podman.targets`, an A record is created for every IPv4 target, an AAAA record for every IPv6 target and a CNAME record for a name. Hosts without targets fail the render, and both empty (the default) create nothing.
 
 The target is the base name that has the A and AAAA records, see [Base name](#base-name). Every host is then a CNAME to it, and a changed address only has to be updated in that record. Use a single name, as a CNAME record has one target, and pass the same target to both charts. Add to the install command:
 
 ```sh
---set "global.podman.hosts={<host>,<host>}" --set "global.podman.targets=<base name>"
+--set "global.podman.hosts={<host>,<host>}" --set "global.podman.targets={<base name>}"
 ```
 
 Instead of a name, the targets can be addresses that clients connect to, for example the public IPv4 address and the IPv6 floating address, `--set "global.podman.targets={<IPv4 address>,<IPv6 address>}"`. Every host then gets its own A and AAAA records.
@@ -45,7 +45,7 @@ Optional. ExternalDNS can create the A and AAAA records that the CNAME records o
 --set global.base.host=<base name> --set "global.base.addresses={<IPv4 address>,<IPv6 address>}"
 ```
 
-Then pass the same name as target, `global.podman.targets=<base name>` or the `external-dns.kubernetes.io/target` annotation of a route.
+Then pass the same name as target, `global.podman.targets={<base name>}` or the `external-dns.kubernetes.io/target` annotation of a route.
 
 - The addresses are static. ExternalDNS does not detect the public IPv4 address, so when it changes, update the value and run the install command again.
 - Both values empty (the default) create nothing, and setting only one fails the render. The addresses have to be IPv4 or IPv6 addresses.

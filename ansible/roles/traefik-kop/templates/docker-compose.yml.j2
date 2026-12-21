@@ -1,0 +1,46 @@
+version: '3.8'
+
+services:
+  redis:
+    image: {{ traefik_kop_redis_image }}
+    container_name: traefik-kop-redis
+    restart: always
+    user: "999:1000"
+    read_only: true
+    command:
+      - redis-server
+      - /usr/local/etc/redis/redis.conf
+    volumes:
+      - ./redis.conf:/usr/local/etc/redis/redis.conf:ro
+    tmpfs:
+      - /data
+    # Only the SSH tunnel of maia reaches this port, through the loopback address of this host.
+    ports:
+      - "127.0.0.1:{{ traefik_kop_redis_port }}:6379"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+    mem_limit: {{ traefik_kop_redis_mem_limit }}
+
+  traefik-kop:
+    image: {{ traefik_kop_image }}
+    container_name: traefik-kop
+    restart: always
+    depends_on:
+      - redis
+    read_only: true
+    env_file:
+      - ./traefik-kop.env
+    environment:
+      REDIS_ADDR: "redis:6379"
+      BIND_IP: "{{ traefik_kop_bind_ip }}"
+      DOCKER_PREFIX: "{{ traefik_kop_prefix }}"
+      KOP_HOSTNAME: "{{ ansible_hostname }}"
+    volumes:
+      - /run/podman/podman.sock:/var/run/docker.sock:ro
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+    mem_limit: {{ traefik_kop_mem_limit }}

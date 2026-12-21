@@ -1,0 +1,7 @@
+bind 0.0.0.0
+port 6379
+requirepass {{ traefik_kop_redis_password }}
+save ""
+appendonly no
+# Traefik needs keyspace events to notice a changed route.
+notify-keyspace-events KEA

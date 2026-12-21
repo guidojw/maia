@@ -1,0 +1,50 @@
+reloader:
+  reloader:
+    # Set to true to exclude Job workloads from automatic reload monitoring
+    # Useful when you don't want Jobs to be restarted when their referenced ConfigMaps/Secrets change
+    ignoreJobs: true
+    # Set to true to exclude CronJob workloads from automatic reload monitoring
+    # Useful when you don't want CronJobs to be restarted when their referenced ConfigMaps/Secrets change
+    ignoreCronJobs: true
+    # Set to default, env-vars or annotations
+    reloadStrategy: annotations # Set to default, env-vars or annotations
+    watchGlobally: false
+    # Scoped mode: explicit list of namespaces to watch. When non-empty (and watchGlobally
+    # is false), Reloader watches exactly these namespaces and the chart creates a namespace
+    # scoped Role + RoleBinding in each one — no ClusterRole is created. The release namespace
+    # is always included automatically. Leave empty ([]) for the default single-namespace or
+    # global behavior controlled by watchGlobally.
+    # Accepts either a YAML list (e.g. ["team-a", "team-b"]) or a comma-separated string
+    # (e.g. "team-a,team-b")
+    namespaces:
+    - pihole
+    # Set to true if you have a pod security policy that enforces readOnlyRootFilesystem
+    readOnlyRootFileSystem: true
+    deployment:
+      containerSecurityContext:
+        # capabilities:
+        #   drop:
+        #     - ALL
+        # allowPrivilegeEscalation: false
+        # readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+          - ALL
+
+      # Specify resource requests/limits for the deployment.
+      # Example:
+      # resources:
+      #   limits:
+      #     cpu: "100m"
+      #     memory: "512Mi"
+      #   requests:
+      #     cpu: "10m"
+      #     memory: "128Mi"
+      resources:
+        limits:
+          cpu: 100m
+          memory: 128Mi
+        requests:
+          cpu: 10m
+          memory: 64Mi

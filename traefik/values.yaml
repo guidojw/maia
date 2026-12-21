@@ -19,6 +19,8 @@ global:
     knownHosts: ""
     # Private SSH key of the Podman host user, required when enabled.
     sshKey: ""
+    # Password of the Redis of traefik-kop on the Podman host, required when enabled. Traefik reads the routes of the Podman host from it.
+    redisPassword: ""
 
 traefik:
   # Default values for Traefik

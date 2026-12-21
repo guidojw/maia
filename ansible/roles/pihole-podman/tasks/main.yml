@@ -1,0 +1,159 @@
+---
+- name: Check that the required variables are set
+  ansible.builtin.assert:
+    that:
+      - pihole_host | length > 0
+      - pihole_admin_password | length > 0
+    fail_msg: pihole_host and pihole_admin_password are required
+
+- name: Check the macvlan variables
+  ansible.builtin.assert:
+    that:
+      - pihole_ipv4 | length > 0
+      - pihole_ipv6 | length == 0 or (pihole_macvlan_ipv6_subnet | length > 0 and pihole_macvlan_ipv6_gateway | length > 0)
+      - pihole_macvlan_network < 'podman1'
+    fail_msg: >-
+      macvlan needs pihole_ipv4, pihole_ipv6 needs pihole_macvlan_ipv6_subnet and pihole_macvlan_ipv6_gateway, and the name of
+      the macvlan network has to sort before podman1 so that it becomes eth0
+  when: pihole_macvlan
+
+- name: Read the values of the Pi-hole chart of maia
+  ansible.builtin.set_fact:
+    pihole_chart: "{{ (lookup('ansible.builtin.file', pihole_values_file) | from_yaml).pihole }}"
+
+- name: Take the settings of the Pi-hole of maia
+  ansible.builtin.set_fact:
+    pihole_image: "docker.io/{{ pihole_chart.extraInitContainers | selectattr('name', 'equalto', 'add-regexlist') | map(attribute='image') | first }}"
+    pihole_upstreams: "{{ [pihole_chart.DNS1, pihole_chart.DNS2] | join(';') }}"
+    pihole_timezone: "{{ pihole_chart.extraEnvVars.TZ }}"
+    pihole_listening_mode: "{{ pihole_chart.extraEnvVars.FTLCONF_dns_listeningMode }}"
+    pihole_ftl: "{{ pihole_chart.ftl | dict2items | rejectattr('key', 'in', pihole_skipped_ftl_keys) | items2dict }}"
+
+- name: Read the hash of the application password from the cluster
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - get
+      - secret
+      - "{{ pihole_app_secret_name }}"
+      - --namespace={{ pihole_app_secret_namespace }}
+      - --request-timeout=15s
+      - --ignore-not-found
+      - --output=jsonpath={.data.hash}
+  delegate_to: localhost
+  become: false
+  register: pihole_app_secret
+  changed_when: false
+  no_log: true
+  when:
+    - pihole_app_pwhash | length == 0
+    - pihole_app_pwhash_from_cluster
+
+- name: Take the hash of the application password
+  ansible.builtin.set_fact:
+    pihole_app_hash: "{{ pihole_app_pwhash if pihole_app_pwhash | length > 0 else (pihole_app_secret.stdout | default('') | b64decode if pihole_app_secret.stdout | default('') | length > 0 else '') }}"
+  no_log: true
+
+- name: Check if the Pi-hole container exists
+  ansible.builtin.command:
+    cmd: podman container exists pihole
+  become: yes
+  register: pihole_container
+  changed_when: false
+  failed_when: false
+
+- name: Create the Pi-hole home directory
+  ansible.builtin.file:
+    path: "{{ pihole_home }}"
+    state: directory
+    mode: '0755'
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+
+# The container changes the owner of this directory to its own user, so the owner is not set here.
+- name: Create the Pi-hole data directory
+  ansible.builtin.file:
+    path: "{{ pihole_home }}/etc-pihole"
+    state: directory
+    mode: '0755'
+
+- name: Write the environment file with the passwords of the Pi-hole
+  ansible.builtin.template:
+    src: pihole.env.j2
+    dest: "{{ pihole_home }}/pihole.env"
+    mode: '0600'
+    owner: root
+    group: root
+  register: pihole_env_file
+  no_log: true
+
+- name: Set the options of the macvlan network
+  ansible.builtin.set_fact:
+    pihole_macvlan_create: >-
+      {{ ['podman', 'network', 'create', '--driver', 'macvlan', '--opt', 'parent=' ~ pihole_macvlan_parent,
+          '--opt', 'metric=' ~ pihole_macvlan_metric, '--subnet', pihole_macvlan_ipv4_subnet,
+          '--gateway', pihole_macvlan_ipv4_gateway]
+         + (['--ipv6', '--subnet', pihole_macvlan_ipv6_subnet, '--gateway', pihole_macvlan_ipv6_gateway] if pihole_ipv6 | length > 0 else [])
+         + [pihole_macvlan_network] }}
+  when: pihole_macvlan
+
+# An existing network keeps its options, remove it with podman network rm to change them.
+- name: Create the macvlan network
+  ansible.builtin.command:
+    argv: "{{ pihole_macvlan_create }}"
+  become: yes
+  register: pihole_macvlan_creation
+  failed_when: pihole_macvlan_creation.rc != 0 and 'already exists' not in pihole_macvlan_creation.stderr
+  changed_when: pihole_macvlan_creation.rc == 0
+  when: pihole_macvlan
+
+- name: Set the path of the Pi-hole compose template
+  ansible.builtin.set_fact:
+    pihole_compose_src: "{{ role_path }}/templates/docker-compose.yml.j2"
+
+- name: Deploy Pi-hole
+  ansible.builtin.include_role:
+    name: podman_app
+  vars:
+    podman_app_name: pihole
+    podman_app_home: "{{ pihole_home }}"
+    podman_app_compose_src: "{{ pihole_compose_src }}"
+
+# The file is not part of the compose file, so a change does not recreate the container.
+- name: Restart Pi-hole to read the changed passwords
+  ansible.builtin.command:
+    cmd: podman restart pihole
+  become: yes
+  when:
+    - pihole_container.rc == 0
+    - pihole_env_file.changed
+
+# The interface name decides which network Pi-hole listens on, see pihole_macvlan_network.
+- name: Read the addresses of eth0 of the Pi-hole container
+  ansible.builtin.command:
+    cmd: podman exec pihole ip -o addr show dev eth0
+  become: yes
+  register: pihole_eth0
+  changed_when: false
+  when: pihole_macvlan
+
+- name: Check that eth0 of the Pi-hole container is the macvlan interface
+  ansible.builtin.assert:
+    that:
+      - pihole_ipv4 in pihole_eth0.stdout
+    fail_msg: >-
+      eth0 of the container has {{ pihole_eth0.stdout }} and not {{ pihole_ipv4 }}, so Pi-hole listens on the wrong network.
+      Rename the macvlan network so that it sorts before podman1 and recreate the container.
+  when: pihole_macvlan
+
+- name: Display the Pi-hole addresses
+  ansible.builtin.debug:
+    msg: >-
+      {% if pihole_macvlan %}
+      Pi-hole answers DNS on {{ pihole_ipv4 }}{{ ' and ' ~ pihole_ipv6 if pihole_ipv6 | length > 0 else '' }} port 53, its
+      web interface is routed for {{ pihole_host }} and its API is on https://{{ pihole_ipv4 }}. This host cannot reach these
+      addresses, test them from another host.
+      {% else %}
+      Pi-hole answers DNS on {{ pihole_dns_ipv4 }}{{ ' and ' ~ pihole_dns_ipv6 if pihole_dns_ipv6 | length > 0 else '' }}
+      port 53, its web interface is routed for {{ pihole_host }} and its API is on https://{{ pihole_dns_ipv4 }}:{{ pihole_api_port }}
+      {% endif %}

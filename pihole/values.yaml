@@ -52,33 +52,13 @@ pihole:
     #       key: some-var
     #       name: my-config-map
     TZ: Europe/Amsterdam
+    FTLCONF_dns_listeningMode: single
     FTLCONF_webserver_port: 80,[::]:80
 
   # -- default upstream DNS 1 server to use
   DNS1: 1.1.1.2;2606:4700:4700::1112
   # -- default upstream DNS 2 server to use
   DNS2: 1.0.0.2;2606:4700:4700::1002
-
-  dnsmasq:
-    # -- Dnsmasq reads the /etc/hosts file to resolve ips. You can add additional entries if you like
-    additionalHostsEntries:
-    # - 192.168.0.3     host4
-    # - 192.168.0.4     host5
-    - 192.168.102.2     pandora.lan
-
-    # -- Here we specify custom cname entries that should point to `A` records or
-    # elements in customDnsEntries array.
-    # The format should be:
-    #  - cname=cname.foo.bar,foo.bar
-    #  - cname=cname.bar.foo,bar.foo
-    #  - cname=cname record,dns record
-    customCnameEntries: []
-    # Here we specify custom cname entries that should point to `A` records or
-    # elements in customDnsEntries array.
-    # The format should be:
-    #   - cname=cname.foo.bar,foo.bar
-    #   - cname=cname.bar.foo,bar.foo
-    #   - cname=cname record,dns record
 
   # -- list of adlists to import during initial start of the container
   adlists:
@@ -143,18 +123,32 @@ pihole:
   - rt.applicationinsights.microsoft.com
   - api.loganalytics.azure.com
 
-  # -- values that should be added to pihole-FTL.conf. You can use either scalars or project cm, secrets or pod fields via valueFrom
+  # -- Pi-hole v6 settings, passed as `FTLCONF_<key>` environment variables (dots in the setting name become underscores).
+  # Settings set this way are read-only in the web interface. Use scalars or valueFrom to project ConfigMaps, Secrets or pod fields.
+  # See https://docs.pi-hole.net/docker/configuration/ for all keys.
+  # Note: since FTL v6.7.1, `misc.dnsmasq_lines` can no longer be changed through the web interface or API, only here.
   ftl:
-    # Add values for pihole-FTL.conf
-    # MAXDBDAYS: 14
+    # database_maxDBdays: 14
+    # dns_listeningMode: LOCAL
+    # misc_dnsmasq_lines: "rebind-domain-ok=/plex.direct/"
     # Project a variable
-    # LOCAL_IPV4:
+    # dns_reply_host_IPv4:
     #   valueFrom:
     #     fieldRef:
     #       fieldPath: status.podIP
-    dns_listeningMode: single
     dns_interface: eth0
-    dns_revServers: true,192.168.1.0/24,192.168.1.1
+    dns_revServers: true,192.168.1.0/24,192.168.1.1;true,192.168.5.0/24,192.168.5.1;true,192.168.30.0/24,192.168.30.1
+    # Local DNS records as `address name` pairs separated by `;`, copied to the replicas by nebula-sync.
+    dns_hosts: 192.168.1.250 pandora.lan
+    # CNAME records as `name,target` pairs separated by `;`, copied to the replicas by nebula-sync. Pass them with --set-string.
+    dns_cnameRecords: ""
+    # The hash of the application password that nebula-sync logs in with, from the secret pihole-app-password, see the README.
+    webserver_api_app_pwhash:
+      valueFrom:
+        secretKeyRef:
+          name: pihole-app-password
+          key: hash
+          optional: true
 
   # -- any extra volumes you might want
   extraVolumes:
@@ -279,3 +273,12 @@ pihole:
     - mountPath: /etc/pihole/whitelist.txt
       name: whitelist
       subPath: whitelist.txt
+
+  nebulaSync:
+    # Run nebula-sync, which copies the settings of this Pi-hole to the replicas, see the README. Needs the secret nebula-sync.
+    enabled: true
+    image: ghcr.io/lovelaze/nebula-sync:v0.11.3@sha256:59c51378460f6dc8707cc91a16aa62dff5cd5dd8b39353658b45cb00d6bfddd8
+    # Cron schedule of the sync.
+    schedule: '*/15 * * * *'
+    # The replicas have a self-signed certificate.
+    skipTlsVerification: true

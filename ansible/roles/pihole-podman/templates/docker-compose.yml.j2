@@ -1,0 +1,80 @@
+version: '3.8'
+
+services:
+  pihole:
+    image: {{ pihole_image }}
+    container_name: pihole
+    restart: always
+    env_file:
+      - ./pihole.env
+    environment:
+      TZ: "{{ pihole_timezone }}"
+      FTLCONF_dns_upstreams: "{{ pihole_upstreams }}"
+      FTLCONF_dns_listeningMode: "{{ pihole_listening_mode }}"
+      FTLCONF_misc_etc_dnsmasq_d: "true"
+{% if pihole_app_hash | length > 0 %}
+      FTLCONF_webserver_api_app_sudo: "true"
+{% endif %}
+{% for key, value in pihole_ftl.items() %}
+      FTLCONF_{{ key }}: "{{ value }}"
+{% endfor %}
+    volumes:
+      - ./etc-pihole:/etc/pihole
+{% if not pihole_macvlan %}
+    ports:
+      - "{{ pihole_dns_ipv4 }}:53:53/udp"
+      - "{{ pihole_dns_ipv4 }}:53:53/tcp"
+{% if pihole_dns_ipv6 | length > 0 %}
+      - "[{{ pihole_dns_ipv6 }}]:53:53/udp"
+      - "[{{ pihole_dns_ipv6 }}]:53:53/tcp"
+{% endif %}
+      - "{{ pihole_dns_ipv4 }}:{{ pihole_api_port }}:443/tcp"
+{% endif %}
+    # no-new-privileges is not set, as Pi-hole gives its FTL binary file capabilities, which that option disables
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETFCAP
+      - SETGID
+      - SETUID
+      - NET_BIND_SERVICE
+    mem_limit: {{ pihole_mem_limit }}
+    cpus: {{ pihole_cpus }}
+    networks:
+{% if pihole_macvlan %}
+      {{ pihole_macvlan_network }}:
+        ipv4_address: {{ pihole_ipv4 }}
+{% if pihole_ipv6 | length > 0 %}
+        ipv6_address: {{ pihole_ipv6 }}
+{% endif %}
+      podman1: {}
+{% else %}
+      - podman1
+{% endif %}
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.pihole.rule=Host(`{{ pihole_host }}`)"
+      - "traefik.http.routers.pihole.entrypoints=websecure"
+      - "traefik.http.routers.pihole.tls.certresolver=letsencrypt"
+      - "traefik.docker.network=podman1"
+      - "traefik.http.services.pihole.loadbalancer.server.port=80"
+{% if pihole_macvlan %}
+      # Maia's Traefik passes the TLS connection of this host through to this host's Traefik, as it reads these labels from
+      # traefik-kop. No traefik.docker.network here, as that would send the passthrough to the container.
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.enable=true"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.routers.pihole.rule=HostSNI(`{{ pihole_host }}`)"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.routers.pihole.entrypoints=websecure"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.routers.pihole.tls.passthrough=true"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.services.pihole.loadbalancer.server.port={{ traefik_https_port | default(443) }}"
+{% endif %}
+
+networks:
+{% if pihole_macvlan %}
+  {{ pihole_macvlan_network }}:
+    external: true
+{% endif %}
+  podman1:
+    external: true

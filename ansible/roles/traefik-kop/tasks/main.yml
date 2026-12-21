@@ -1,0 +1,81 @@
+---
+- name: Check that the password of Redis is set
+  ansible.builtin.assert:
+    that:
+      - traefik_kop_redis_password | length >= 16
+      - traefik_kop_redis_password is match('^[A-Za-z0-9._-]+$')
+    fail_msg: traefik_kop_redis_password is required, at least 16 characters of letters, digits, dots, dashes and underscores
+  no_log: true
+
+- name: Check if the Redis container exists
+  ansible.builtin.command:
+    cmd: podman container exists traefik-kop-redis
+  become: yes
+  register: traefik_kop_container
+  changed_when: false
+  failed_when: false
+
+- name: Create the traefik-kop home directory
+  ansible.builtin.file:
+    path: "{{ traefik_kop_home }}"
+    state: directory
+    mode: '0755'
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+
+# The container runs as user 999, group 1000, and reads the password from this file.
+- name: Write the configuration of Redis
+  ansible.builtin.template:
+    src: redis.conf.j2
+    dest: "{{ traefik_kop_home }}/redis.conf"
+    mode: '0400'
+    owner: "999"
+    group: "1000"
+  register: traefik_kop_redis_conf
+  no_log: true
+
+- name: Write the environment file of traefik-kop
+  ansible.builtin.template:
+    src: traefik-kop.env.j2
+    dest: "{{ traefik_kop_home }}/traefik-kop.env"
+    mode: '0600'
+    owner: root
+    group: root
+  register: traefik_kop_env_file
+  no_log: true
+
+- name: Set the path of the traefik-kop compose template
+  ansible.builtin.set_fact:
+    traefik_kop_compose_src: "{{ role_path }}/templates/docker-compose.yml.j2"
+
+- name: Deploy traefik-kop
+  ansible.builtin.include_role:
+    name: podman_app
+  vars:
+    podman_app_name: traefik-kop
+    podman_app_home: "{{ traefik_kop_home }}"
+    podman_app_compose_src: "{{ traefik_kop_compose_src }}"
+    podman_app_container: traefik-kop-redis
+
+- name: Check if the traefik-kop container is running
+  ansible.builtin.command:
+    cmd: podman ps --filter name=^traefik-kop$ --format json
+  become: yes
+  register: traefik_kop_running
+  changed_when: false
+  failed_when: traefik_kop_running.stdout == '[]'
+
+# The files are not part of the compose file, so a change does not recreate the containers.
+- name: Restart Redis and traefik-kop to read the changed password
+  ansible.builtin.command:
+    cmd: podman restart traefik-kop-redis traefik-kop
+  become: yes
+  when:
+    - traefik_kop_container.rc == 0
+    - traefik_kop_redis_conf.changed or traefik_kop_env_file.changed
+
+- name: Display the traefik-kop settings
+  ansible.builtin.debug:
+    msg: >-
+      traefik-kop publishes the containers with the labels that start with {{ traefik_kop_prefix }} to Redis on 127.0.0.1:{{ traefik_kop_redis_port }},
+      with {{ traefik_kop_bind_ip }} as the address of its services. Maia reads it through the SSH tunnel.

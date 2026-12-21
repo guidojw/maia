@@ -1,0 +1,4 @@
+---
+# Password of the Redis of traefik-kop, required: at least 16 characters of letters, digits, dots, dashes and underscores.
+# Keep it in a vault, and pass the same to the traefik chart as global.podman.redisPassword.
+traefik_kop_redis_password: ""
