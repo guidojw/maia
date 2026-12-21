@@ -24,7 +24,9 @@ helm upgrade --install --atomic --timeout 15m --dependency-update -n pihole --se
   --set-string "pihole.ftl.dns_revServers=true\,192.168.1.0/24\,192.168.1.1;true\,<IPv6 subnet>\,<router IPv6 address>"
   ```
 
-  The [workflow](../.github/workflows/install-pihole.yml) takes the IPv4 entries from `values.yaml` and appends the secret `PIHOLE_REV_SERVERS_IPV6`, in the form `true,<subnet>,<router IPv6 address>;true,<subnet>,<router IPv6 address>`. Leave the secret empty or unset to have no IPv6 entries. For the secondary, set `pihole_rev_servers_ipv6` to the same entries in the Ansible inventory.
+  The [workflow](../.github/workflows/install-pihole.yml) takes the IPv4 entries from `values.yaml` and appends the secret `PIHOLE_REV_SERVERS_IPV6`, in the form `true,<subnet>,<router IPv6 address>;true,<subnet>,<router IPv6 address>`. Leave the secret empty or unset to have no IPv6 entries. Use the router address on the network of the node that runs the Pi-hole, as the node masquerades the traffic of its pods with an address of that network. A node with a leg on two networks does not get replies from the router address of the other one, because the reply takes a different path. Here the node is on vlan10, so the secret names the router address of vlan10 for every subnet. For the secondary, set `pihole_rev_servers_ipv6` in the Ansible inventory, with a router address that polyxo can reach.
+
+- `pihole.ftl.resolver_refreshNames`: `ALL` in [values.yaml](values.yaml), so that the Pi-hole repeats the lookup of the name of every client once an hour, IPv6 clients included. By default it does that for IPv4 clients only, so an IPv6 client keeps the first name it got, such as `….fixed6.kpn.net`, until the Pi-hole restarts.
 
 ## Secondary Pi-hole
 

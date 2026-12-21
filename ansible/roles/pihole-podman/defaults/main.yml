@@ -20,7 +20,7 @@ pihole_app_pwhash: ""
 pihole_app_pwhash_from_cluster: true
 pihole_app_secret_namespace: pihole
 # IPv6 reverse DNS servers added to dns_revServers of the chart, as `true,<subnet>,<router address>` entries separated by `;`, for
-# example `true,2001:db8:1::/64,2001:db8:1::1`. The same value as the secret PIHOLE_REV_SERVERS_IPV6 of the Pi-hole workflow.
+# example `true,2001:db8:1::/64,2001:db8:1::1`. Like the secret PIHOLE_REV_SERVERS_IPV6 of the Pi-hole workflow, but with a router address that this host can reach.
 pihole_rev_servers_ipv6: ""
 pihole_app_secret_name: pihole-app-password
 # Password of the web interface and the API, required. Use the same as on maia, keep it in a vault. Do not use spaces or quotes.

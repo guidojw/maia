@@ -143,6 +143,8 @@ pihole:
     dns_hosts: 192.168.1.250 pandora.lan
     # CNAME records as `name,target` pairs separated by `;`, copied to the replicas by nebula-sync. Pass them with --set-string.
     dns_cnameRecords: ""
+    # Look up the names of all clients, IPv6 included, every hour, so that a name the router publishes replaces a cached one.
+    resolver_refreshNames: ALL
     # The hash of the application password that nebula-sync logs in with, from the secret pihole-app-password, see the README.
     webserver_api_app_pwhash:
       valueFrom:
