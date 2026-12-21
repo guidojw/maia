@@ -20,7 +20,7 @@ pihole_app_pwhash: ""
 pihole_app_pwhash_from_cluster: true
 pihole_app_secret_namespace: pihole
 # IPv6 reverse DNS servers added to dns_revServers of the chart, as `true,<subnet>,<router address>` entries separated by `;`, for
-# example `true,2001:db8:1::/64,2001:db8:1::1`. Like the secret PIHOLE_REV_SERVERS_IPV6 of the Pi-hole workflow, but with a router address that this host can reach.
+# example `true,2001:db8:1::/64,2001:db8:1::1,lan`. Like the secret PIHOLE_REV_SERVERS_IPV6 of the Pi-hole workflow, but with a router address that this host can reach.
 pihole_rev_servers_ipv6: ""
 pihole_app_secret_name: pihole-app-password
 # Password of the web interface and the API, required. Use the same as on maia, keep it in a vault. Do not use spaces or quotes.
@@ -33,8 +33,7 @@ pihole_macvlan: false
 pihole_ipv4: ""
 # Optional static IPv6 address of the container, empty gives it none. Needs the subnet and the gateway below.
 pihole_ipv6: ""
-# Name of the macvlan network. It has to sort before podman1, as the first network becomes eth0, the interface that Pi-hole
-# listens on (dns.interface of the chart).
+# Name of the macvlan network.
 pihole_macvlan_network: lan
 # Interface of this host that the macvlan network is attached to, and the IPv4 subnet and gateway of its LAN.
 pihole_macvlan_parent: "{{ ansible_default_ipv4.interface }}"

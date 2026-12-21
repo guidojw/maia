@@ -10,13 +10,20 @@ services:
     environment:
       TZ: "{{ pihole_timezone }}"
       FTLCONF_dns_upstreams: "{{ pihole_upstreams }}"
-      FTLCONF_dns_listeningMode: "{{ pihole_listening_mode }}"
+      # With macvlan eth0 can be either network, so Pi-hole is not bound to eth0. It listens on the addresses of the macvlan network
+      # and on loopback only, and not on podman1, where the DNS would be open to this host and to the networks that route to it.
+      FTLCONF_dns_listeningMode: "{{ 'all' if pihole_macvlan else pihole_listening_mode }}"
+{% if pihole_macvlan %}
+      FTLCONF_misc_dnsmasq_lines: "listen-address=127.0.0.1,::1,{{ pihole_ipv4 }}{{ ',' ~ pihole_ipv6 if pihole_ipv6 | length > 0 else '' }};bind-dynamic"
+{% endif %}
       FTLCONF_misc_etc_dnsmasq_d: "true"
 {% if pihole_app_hash | length > 0 %}
       FTLCONF_webserver_api_app_sudo: "true"
 {% endif %}
 {% for key, value in pihole_ftl.items() %}
+{% if not (pihole_macvlan and key == 'dns_interface') %}
       FTLCONF_{{ key }}: "{{ value }}"
+{% endif %}
 {% endfor %}
     volumes:
       - ./etc-pihole:/etc/pihole

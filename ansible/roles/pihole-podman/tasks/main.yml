@@ -11,10 +11,8 @@
     that:
       - pihole_ipv4 | length > 0
       - pihole_ipv6 | length == 0 or (pihole_macvlan_ipv6_subnet | length > 0 and pihole_macvlan_ipv6_gateway | length > 0)
-      - pihole_macvlan_network < 'podman1'
     fail_msg: >-
-      macvlan needs pihole_ipv4, pihole_ipv6 needs pihole_macvlan_ipv6_subnet and pihole_macvlan_ipv6_gateway, and the name of
-      the macvlan network has to sort before podman1 so that it becomes eth0
+      macvlan needs pihole_ipv4, and pihole_ipv6 needs pihole_macvlan_ipv6_subnet and pihole_macvlan_ipv6_gateway
   when: pihole_macvlan
 
 - name: Read the values of the Pi-hole chart of maia
@@ -133,22 +131,21 @@
     - pihole_container.rc == 0
     - pihole_env_file.changed
 
-# The interface name decides which network Pi-hole listens on, see pihole_macvlan_network.
-- name: Read the addresses of eth0 of the Pi-hole container
+# Podman does not keep the order of the networks of a container, so eth0 is not always the macvlan interface.
+- name: Read the addresses of the Pi-hole container
   ansible.builtin.command:
-    cmd: podman exec pihole ip -o addr show dev eth0
+    cmd: podman exec pihole ip -o addr show
   become: yes
-  register: pihole_eth0
+  register: pihole_addresses
   changed_when: false
   when: pihole_macvlan
 
-- name: Check that eth0 of the Pi-hole container is the macvlan interface
+- name: Check that the Pi-hole container has the macvlan address
   ansible.builtin.assert:
     that:
-      - pihole_ipv4 in pihole_eth0.stdout
+      - pihole_ipv4 in pihole_addresses.stdout
     fail_msg: >-
-      eth0 of the container has {{ pihole_eth0.stdout }} and not {{ pihole_ipv4 }}, so Pi-hole listens on the wrong network.
-      Rename the macvlan network so that it sorts before podman1 and recreate the container.
+      The container has {{ pihole_addresses.stdout }} and not {{ pihole_ipv4 }}, so the macvlan network is not attached.
   when: pihole_macvlan
 
 - name: Display the Pi-hole addresses
