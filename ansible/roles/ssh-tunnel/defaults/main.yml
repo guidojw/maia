@@ -12,6 +12,7 @@ ssh_tunnel_key_dest: "{{ lookup('env', 'HOME') }}/.ssh/traefik_podman_id_ed25519
 # Remote (target) configuration, required, set in the group variables.
 ssh_tunnel_remote_host: ""
 ssh_tunnel_remote_user: ""
-# Podman socket on the remote host, the only thing the key can reach.
-ssh_tunnel_remote_socket: "/run/podman/podman.sock"
-ssh_tunnel_key_options: "restrict,command=\"socat stdio UNIX-CONNECT:{{ ssh_tunnel_remote_socket }}\""
+# What the key is allowed to reach on the remote host, a socat address. By default the Redis of traefik-kop on the loopback
+# address of the Podman host, see the traefik-kop role. The port is traefik_kop_redis_port there.
+ssh_tunnel_remote_target: "TCP:127.0.0.1:6379"
+ssh_tunnel_key_options: "restrict,command=\"socat stdio {{ ssh_tunnel_remote_target }}\""

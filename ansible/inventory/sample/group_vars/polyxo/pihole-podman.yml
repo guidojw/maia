@@ -1,0 +1,19 @@
+---
+# Host name of the web interface of the Pi-hole on polyxo, required. Add it to global.podman.hosts of the external-dns chart, see the README.
+pihole_host: ""
+# Password of the web interface, required. Use the same as the admin-password secret on maia and keep it in a vault.
+pihole_admin_password: ""
+# Hash of the application password of nebula-sync. Empty reads it from the secret pihole-app-password on maia with kubectl.
+# Set it here, in a vault, together with pihole_app_pwhash_from_cluster: false to not use the cluster.
+pihole_app_pwhash: ""
+# Optional IPv6 reverse DNS servers, added to the IPv4 ones of the chart, as `true,<subnet>,<router address>` entries separated by `;`.
+pihole_rev_servers_ipv6: ""
+# Optional IPv6 address of polyxo to publish the DNS port on as well, an address of its eth0 that does not change.
+pihole_dns_ipv6: ""
+# Give the container its own addresses on the LAN with a macvlan network instead of publishing its ports on polyxo. Then
+# pihole_ipv4 is required, and an optional pihole_ipv6 needs the subnet and the gateway of the IPv6 network.
+pihole_macvlan: false
+pihole_ipv4: ""
+pihole_ipv6: ""
+pihole_macvlan_ipv6_subnet: ""
+pihole_macvlan_ipv6_gateway: ""

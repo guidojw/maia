@@ -1,0 +1,57 @@
+---
+pihole_home: /opt/pihole
+# Values file of the Pi-hole chart of maia. The image, the upstream DNS servers, the time zone and the FTL settings come from it,
+# so both Pi-holes stay the same.
+pihole_values_file: "{{ role_path }}/../../../pihole/values.yaml"
+# FTL settings of the chart that are not set from the environment in the compose file. nebula-sync copies the first two from
+# maia, and a setting from the environment is read-only and would block the copy. The hash comes from the application password.
+pihole_skipped_ftl_keys:
+  - dns_cnameRecords
+  - dns_hosts
+  - webserver_api_app_pwhash
+# Host name of the web interface, routed by the Traefik of this host, required.
+pihole_host: ""
+# Hash of the application password that nebula-sync logs in with. Empty reads it from the secret below with kubectl on the machine
+# that runs Ansible. It turns on webserver.api.app_sudo, which the copy of the settings needs. Keep a hash that is set here in a
+# vault.
+pihole_app_pwhash: ""
+# Read the hash from the cluster when pihole_app_pwhash is empty. kubectl needs access to the cluster, see the README of the
+# pihole chart. A secret that does not exist leaves nebula-sync with the admin password, an unreachable cluster fails the play.
+pihole_app_pwhash_from_cluster: true
+pihole_app_secret_namespace: pihole
+# IPv6 reverse DNS servers added to dns_revServers of the chart, as `true,<subnet>,<router address>` entries separated by `;`, for
+# example `true,2001:db8:1::/64,2001:db8:1::1,lan`. Like the secret PIHOLE_REV_SERVERS_IPV6 of the Pi-hole workflow, but with a router address that this host can reach.
+pihole_rev_servers_ipv6: ""
+pihole_app_secret_name: pihole-app-password
+# Password of the web interface and the API, required. Use the same as on maia, keep it in a vault. Do not use spaces or quotes.
+pihole_admin_password: ""
+# Give the container its own addresses on the LAN with a macvlan network instead of publishing its ports on this host. The
+# container is also on podman1, so Traefik keeps routing pihole_host. This host cannot reach the macvlan addresses itself, other
+# hosts can.
+pihole_macvlan: false
+# Static IPv4 address of the container, required with macvlan. Keep it outside the DHCP pool of the router or reserve it there.
+pihole_ipv4: ""
+# Optional static IPv6 address of the container, empty gives it none. Needs the subnet and the gateway below.
+pihole_ipv6: ""
+# Name of the macvlan network.
+pihole_macvlan_network: lan
+# Interface of this host that the macvlan network is attached to, and the IPv4 subnet and gateway of its LAN.
+pihole_macvlan_parent: "{{ ansible_default_ipv4.interface }}"
+pihole_macvlan_ipv4_subnet: "{{ ansible_default_ipv4.network }}/{{ ansible_default_ipv4.prefix }}"
+pihole_macvlan_ipv4_gateway: "{{ ansible_default_ipv4.gateway }}"
+# IPv6 subnet of the LAN, for example 2001:db8:1::/64, and the address of the router in it. Required with pihole_ipv6.
+pihole_macvlan_ipv6_subnet: ""
+pihole_macvlan_ipv6_gateway: ""
+# Route metric of the default routes of the macvlan network. It is lower than that of podman1, so the container reaches the LAN
+# and the internet through the router and not through this host.
+pihole_macvlan_metric: 10
+# Without macvlan: IPv4 address that the DNS port is published on, so the DNS servers of the clients can point to it. It cannot
+# be all addresses, as systemd-resolved and the DNS of Podman already listen on port 53 of other addresses.
+pihole_dns_ipv4: "{{ ansible_default_ipv4.address }}"
+# Without macvlan: optional IPv6 address of this host to publish the DNS port on as well, empty publishes no IPv6 address.
+pihole_dns_ipv6: ""
+# Without macvlan: port on pihole_dns_ipv4 for the HTTPS API (self-signed), which nebula-sync uses to copy the settings from
+# maia. With macvlan the API is on port 443 of pihole_ipv4.
+pihole_api_port: 8443
+pihole_mem_limit: 512m
+pihole_cpus: 1.0

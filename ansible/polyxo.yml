@@ -20,9 +20,23 @@
   roles:
     - role: traefik-podman
 
+- name: Deploy traefik-kop
+  hosts: polyxo
+  become: true
+  tags: traefik-kop
+  roles:
+    - role: traefik-kop
+
 - name: Deploy whoami test app
   hosts: polyxo
   become: true
   tags: whoami
   roles:
     - role: whoami-podman
+
+- name: Deploy Pi-hole
+  hosts: polyxo
+  become: true
+  tags: pihole
+  roles:
+    - role: pihole-podman

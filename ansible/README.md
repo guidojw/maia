@@ -156,7 +156,7 @@ Run it with `ansible-playbook -K ambrosia.yml`. The role adds the Lierfang repos
 
 # Podman host (polyxo)
 
-`polyxo.yml` sets up `polyxo`, a Debian host that runs rootful Podman. It runs its own Traefik, shares a floating address with maia ([Floating address](#floating-address-keepalived)), and maia's Traefik discovers the containers on it through a tunnel, see the [Traefik README](../traefik/README.md#podman-provider).
+`polyxo.yml` sets up `polyxo`, a Debian host that runs rootful Podman. It runs its own Traefik, shares a floating address with maia ([Floating address](#floating-address-keepalived)), and maia's Traefik reads the routes of its containers through a tunnel, see [Routes from maia to polyxo](#routes-from-maia-to-polyxo-traefik-kop) and the [Traefik README](../traefik/README.md#podman-provider).
 
 Add the host to `inventory/my_cluster/hosts.ini`:
 
@@ -174,18 +174,20 @@ Run all plays with `ansible-playbook -K polyxo.yml`, or one of them with its tag
 - `keepalived`: the floating address, see [Floating address](#floating-address-keepalived).
 - `podman`: Podman and what the containers need, see [Podman](#podman).
 - `traefik`: the `traefik-podman` role, polyxo's own Traefik in Podman.
+- `traefik-kop`: the `traefik-kop` role, which publishes the routes of the containers to maia, see [Routes from maia to polyxo](#routes-from-maia-to-polyxo-traefik-kop).
 - `whoami`: the `whoami-podman` role, a test app, see [Test app](#test-app-whoami).
+- `pihole`: the `pihole-podman` role, the secondary Pi-hole, see [Secondary Pi-hole](#secondary-pi-hole-pihole).
 
 ## Podman
 
 The `podman` role installs `podman`, `podman-compose` and `socat`, and runs everything as root. A rootful network is a real host interface, so the containers get addresses that other hosts can route to. A rootless one lives in a user namespace and cannot be reached from outside the host. The role:
 
-- **Socket:** enables the root `podman.socket`. A `podman` group, with the SSH user as a member, owns the socket through a drop-in (`SocketGroup=podman`), so the forced command of the tunnel key (see [Tunnel key](#tunnel-key)) can open it. The package creates `/run/podman` as `0700` at every boot, so the role overrides that with `/etc/tmpfiles.d/podman.conf` (`0750`, group `podman`).
+- **Socket:** enables the root `podman.socket`. A `podman` group, with the SSH user as a member, owns the socket through a drop-in (`SocketGroup=podman`), so a member of the group can open it. The package creates `/run/podman` as `0700` at every boot, so the role overrides that with `/etc/tmpfiles.d/podman.conf` (`0750`, group `podman`).
 - **Network:** creates the dual-stack bridge `podman1` (`podman_network_ipv4_subnet`, `podman_network_ipv6_subnet`).
 - **Forwarding:** enables IPv4 and IPv6 forwarding in `/etc/sysctl.d/90-podman-forwarding.conf`. IPv6 forwarding stops the kernel from accepting router advertisements, so `accept_ra` is set to `2` on `eth0`.
 - **Restart at boot:** enables `podman-restart.service`, which starts the containers with `restart: always`. The compose files use that policy, `unless-stopped` is not started at boot by that service.
 
-The socket is root-equivalent: whoever can use it can start a privileged container. Only the `podman` group and the tunnel key can reach it.
+The socket is root-equivalent: whoever can use it can start a privileged container. Only the `podman` group and the containers that mount it (`traefik-podman` and `traefik-kop`) can reach it.
 
 ## Routes on maia
 
@@ -203,13 +205,29 @@ The network role writes them to `/etc/netplan/70-routes.yaml`, on the parent int
 
 ## Tunnel key
 
-The `ssh-tunnel` role of `maia.yml` generates a key pair on maia and authorises the public key for `ssh_tunnel_remote_user` on `ssh_tunnel_remote_host` (set in `inventory/my_cluster/group_vars/maia/ssh-tunnel.yml`). The key is restricted to `restrict,command="socat stdio UNIX-CONNECT:<socket>"`, with the socket in `ssh_tunnel_remote_socket` (`/run/podman/podman.sock`). It has no shell and cannot forward ports, but it does reach the whole Podman API.
+The `ssh-tunnel` role of `maia.yml` generates a key pair on maia and authorises the public key for `ssh_tunnel_remote_user` on `ssh_tunnel_remote_host` (set in `inventory/my_cluster/group_vars/maia/ssh-tunnel.yml`). The key is restricted to `restrict,command="socat stdio <target>"`, with the target in `ssh_tunnel_remote_target` (`TCP:127.0.0.1:6379`, the Redis of [traefik-kop](#routes-from-maia-to-polyxo-traefik-kop)). It has no shell and cannot forward ports, and it reaches only that Redis, which is read with a password.
 
 ```sh
 ansible-playbook -K maia.yml --tags ssh-tunnel
 ```
 
 The role also fetches the private key with the generic `fetch_ssh_key` role, to `ssh_tunnel_key_dest` (`~/.ssh/traefik_podman_id_ed25519`) on the machine that runs Ansible, with mode `0600`. To fetch it again without the other steps, use `--tags ssh-tunnel-key`. Pass it to Helm with `--set-file`, see the [Traefik README](../traefik/README.md#podman-provider). The role fails when the key cannot be authorised on the remote host, so an unreachable host or an empty `ssh_tunnel_remote_host` or `ssh_tunnel_remote_user` stops it.
+
+## Routes from maia to polyxo (traefik-kop)
+
+[traefik-kop](https://github.com/jittering/traefik-kop) reads the labels of the containers on polyxo and publishes the routes to a Redis on polyxo. Maia's Traefik reads that Redis with its Redis provider, through the SSH tunnel of [Tunnel key](#tunnel-key), so no port is open on the LAN and maia has no access to the Podman API. The `traefik-kop` role runs both (`ansible-playbook -K polyxo.yml --tags traefik-kop`). Its variables, in `inventory/my_cluster/group_vars/polyxo/traefik-kop.yml` (see the [sample](inventory/sample/group_vars/polyxo/traefik-kop.yml)):
+
+- `traefik_kop_redis_password`: required, at least 16 characters of letters, digits, `.`, `-` and `_`. Keep it in a vault, and pass the same to the traefik chart as `global.podman.redisPassword`. It is written to `/opt/traefik-kop/redis.conf` (owner 999, mode `0400`) and `traefik-kop.env` (root, `0600`).
+- `traefik_kop_bind_ip` (default the address of polyxo): the address that the published services point to, so the address that maia reaches polyxo on.
+- `traefik_kop_prefix` (default `kop.maia`): only labels that start with it are published. The plain `traefik.*` labels are for polyxo's own Traefik, and traefik-kop ignores them.
+
+A container has two sets of labels, one for polyxo's Traefik and one, with the prefix, for maia:
+
+- **Plain HTTP, served by maia**: the `kop.maia.traefik.http.*` labels with the `web` entrypoint and `kop.maia.traefik.docker.network=podman1`, so that maia sends the request to the address of the container on `podman1`, see [Routes on maia](#routes-on-maia). See the [whoami template](roles/whoami-podman/templates/docker-compose.yml.j2).
+- **HTTPS, terminated by polyxo**: the plain labels give polyxo's Traefik the router and the certificate. The `kop.maia.traefik.tcp.*` labels give maia a router with `HostSNI(...)`, `tls.passthrough=true` and a service on port `443`, which traefik-kop points to `traefik_kop_bind_ip`, so maia passes the connection through to polyxo's Traefik. Do not set `traefik.docker.network` in these labels, as traefik-kop would then use the address of the container and not that of polyxo. See the [Pi-hole template](roles/pihole-podman/templates/docker-compose.yml.j2). The passthrough keeps working when maia is down, as polyxo then answers on the floating address with its own certificate.
+- **Port of a published container:** when the container publishes the port that the label names, traefik-kop replaces it with the published host port. That is why the Pi-hole only has the passthrough labels in macvlan mode, where it publishes nothing. Without macvlan, list its host in `global.podman.hosts` of the traefik chart instead.
+
+ExternalDNS cannot read these routes, as they are not Kubernetes objects. Create the DNS records of the hosts with `global.podman.hosts` of the [external-dns chart](../external-dns/README.md) or a wildcard record. The hosts in `global.podman.hosts` of the traefik chart stay for what is no container, such as the Home Assistant VM.
 
 ## Apps on polyxo
 
@@ -226,6 +244,29 @@ curl --resolve <host>:80:<address of the Traefik> http://<host>/
 ```
 
 The router listens on the `web` entrypoint, plain HTTP, because maia's TLS option rejects hosts without a certificate. The labels it sets are the pattern for other apps on polyxo: `traefik.enable=true`, a router rule and entrypoint, `traefik.docker.network=podman1` and `traefik.http.services.<name>.loadbalancer.server.port` with the port of the container.
+
+## Secondary Pi-hole (pihole)
+
+The `pihole-podman` role runs a second [Pi-hole](../pihole/README.md) on polyxo, for when maia's Pi-hole is down. It uses the `podman_app` role and sets itself up from [pihole/values.yaml](../pihole/values.yaml): the image, the upstream DNS servers, the time zone and the FTL settings, so the two cannot drift. [nebula-sync](../pihole/README.md#secondary-pi-hole) in the chart of maia copies the lists, groups and the other settings to it, so the CNAME and host records need no variables here.
+
+Set these in `inventory/my_cluster/group_vars/polyxo/` (see the [sample](inventory/sample/group_vars/polyxo/pihole-podman.yml)), then run `ansible-playbook -K polyxo.yml --tags pihole`:
+
+- `pihole_host`: the host name of the web interface, routed by polyxo's Traefik with a certificate from its ACME resolver. In macvlan mode the labels also give maia a passthrough route to polyxo through [traefik-kop](#routes-from-maia-to-polyxo-traefik-kop), so there is nothing to add to the traefik chart. Add the host to `global.podman.hosts` of the external-dns chart for its DNS record. Without macvlan, add it to `global.podman.hosts` of the traefik chart instead, which creates the passthrough and, with `global.podman.targets`, the record, and not to the external-dns chart.
+- `pihole_admin_password`: required, the same as the `admin-password` secret on maia. Keep it in a vault, and do not use spaces or quotes. The role writes it to `/opt/pihole/pihole.env`, readable by root only.
+- `pihole_app_pwhash`: the hash of the application password of nebula-sync. Leave it empty to have the role read it from the secret `pihole-app-password` (`pihole_app_secret_name`, in `pihole_app_secret_namespace`, `pihole` by default) with `kubectl` on the machine that runs Ansible, so install the chart and create the secret first, see the [README of the chart](../pihole/README.md#secondary-pi-hole). That needs a kubeconfig for the cluster here. A secret that does not exist leaves nebula-sync with the admin password, and an unreachable cluster fails the play. Set `pihole_app_pwhash_from_cluster: false` to not use the cluster, and set the hash here instead, in a vault. It is written to the same file as the password, and turns on `webserver.api.app_sudo` for the import.
+- `pihole_dns_ipv4` (default the address of polyxo) and the optional `pihole_dns_ipv6`: the addresses that port 53 is published on, and so the addresses that clients use as DNS server. It cannot publish on all addresses, as `systemd-resolved` and the DNS of Podman already use port 53 on other addresses of polyxo. The IPv6 address has to be an address of polyxo that does not change.
+- `pihole_rev_servers_ipv6`: optional IPv6 reverse DNS servers, `true,<subnet>,<router address>,lan` entries separated by `;`. The role adds them to `dns_revServers` of the chart, which holds the IPv4 ones. Use a router address that polyxo can reach, see the [README of the chart](../pihole/README.md#secondary-pi-hole).
+- `pihole_api_port` (default `8443`): the port on `pihole_dns_ipv4` for the HTTPS API with a self-signed certificate, which nebula-sync uses. Only allow maia to reach it if you can, as it is an admin API.
+- `pihole_macvlan` (default `false`): give the container its own addresses on the LAN with a macvlan network instead of publishing its ports on polyxo, so that `pihole_dns_ipv4`, `pihole_dns_ipv6` and `pihole_api_port` are not used. The container is also on `podman1`, so Traefik keeps routing `pihole_host`.
+  - `pihole_ipv4`: the static IPv4 address of the container, required. Keep it outside the DHCP pool of the router or reserve it there. DNS is on port 53 and the API on `https://<pihole_ipv4>` (port 443, self-signed), so that is the address for the secret of nebula-sync.
+  - `pihole_ipv6`: an optional static IPv6 address. It needs `pihole_macvlan_ipv6_subnet` (for example `2001:db8:1::/64`) and `pihole_macvlan_ipv6_gateway` (the router, for example `2001:db8:1::1`). The prefix comes from the ISP, so check it when it changes.
+  - `pihole_macvlan_parent`, `pihole_macvlan_ipv4_subnet` and `pihole_macvlan_ipv4_gateway` default to the interface, the subnet and the gateway of the default route of polyxo. `pihole_macvlan_network` (default `lan`) is the name of the macvlan network. Podman does not keep the order of the two networks of the container, so `eth0` can be either of them. With macvlan Pi-hole is therefore not bound to `eth0`: it listens on `pihole_ipv4`, `pihole_ipv6` and loopback only, through `listen-address` and `bind-dynamic`, so its DNS is not open on `podman1`. The role checks that the container has `pihole_ipv4`. `pihole_macvlan_metric` (default `10`) makes the default routes of the macvlan network win over those of `podman1`, so the traffic of the container to the LAN and the internet goes through the router and not through polyxo.
+  - polyxo cannot reach the macvlan addresses itself, test them from another host. The network is created once and keeps its options, so remove it (`sudo podman network rm lan`, after removing the container) to change them. Switching an existing container between the two modes probably needs `sudo podman rm -f pihole` first, as `podman-compose up -d` may keep the old container (not checked).
+  - On a virtual machine, the virtual switch has to allow a second MAC address on the interface. In Proxmox, a MAC filter or IP filter of the VM firewall would block it.
+
+The container has all capabilities dropped except those that Pi-hole needs (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETFCAP`, `SETGID`, `SETUID` and `NET_BIND_SERVICE`), a memory limit of `pihole_mem_limit` and a CPU limit of `pihole_cpus`. It does not use `no-new-privileges`, as that disables the file capabilities that Pi-hole gives its FTL binary and port 53 can no longer be bound. The data is in `/opt/pihole/etc-pihole`, and a changed password restarts the container.
+
+- The first start downloads the adlists, and the secondary is only filled with the lists of maia after the first sync of nebula-sync.
 
 ## Routes to VMs
 

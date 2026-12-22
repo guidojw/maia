@@ -35,19 +35,10 @@ jobs:
         env:
           TRAEFIK_URLS: ${{ secrets.TRAEFIK_URLS }}
 
-      - name: Get custom CNAME entries
-        id: get_custom_cname_entries
+      - name: Get CNAME records
+        id: get_cname_records
         run: |
-          RESULT=''
-          while IFS= read -r URL; do
-            ENTRY="cname=$URL\,pandora.lan"
-            if [ ! "$RESULT" ]; then
-              RESULT="$ENTRY"
-              continue
-            fi
-            RESULT="$ENTRY,$RESULT"
-          done < <(echo "$TRAEFIK_URLS" | jq -r '.[]')
-          echo 'custom_cname_entries='"$RESULT" >> "$GITHUB_OUTPUT"
+          echo 'cname_records='"$(echo "$TRAEFIK_URLS" | jq -r '[.[] | . + "\\,pandora.lan"] | join(";")')" >> "$GITHUB_OUTPUT"
         env:
           TRAEFIK_URLS: ${{ secrets.TRAEFIK_URLS }}
 
@@ -61,15 +52,22 @@ jobs:
 
       - name: Helm install Pi-hole
         run: |
+          REV_SERVERS="$(sed -n 's/^ *dns_revServers: //p' pihole/values.yaml)"
+          if [ -n "$REV_SERVERS_IPV6" ]; then
+            REV_SERVERS="$REV_SERVERS;$REV_SERVERS_IPV6"
+          fi
           helm upgrade pihole pihole \
             --atomic \
+            --timeout 15m \
             --dependency-update \
             -n pihole \
             -f pihole/values.yaml \
             --set "pihole.serviceDns.loadBalancerIPv6=$PIHOLE_IPV6" \
-            --set "pihole.dnsmasq.customCnameEntries={$CUSTOM_CNAME_ENTRIES}" \
+            --set-string "pihole.ftl.dns_revServers=${REV_SERVERS//,/\\,}" \
+            --set-string "pihole.ftl.dns_cnameRecords=$CNAME_RECORDS" \
             --set "pihole.ingressHost=$INGRESS_HOST"
         env:
           PIHOLE_IPV6: ${{ secrets.PIHOLE_IPV6 }}
-          CUSTOM_CNAME_ENTRIES: ${{ steps.get_custom_cname_entries.outputs.custom_cname_entries }}
+          REV_SERVERS_IPV6: ${{ secrets.PIHOLE_REV_SERVERS_IPV6 }}
+          CNAME_RECORDS: ${{ steps.get_cname_records.outputs.cname_records }}
           INGRESS_HOST: ${{ steps.get_host.outputs.ingress_host }}

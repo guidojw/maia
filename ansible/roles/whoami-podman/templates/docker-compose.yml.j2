@@ -23,6 +23,12 @@ services:
       - "traefik.http.routers.whoami.entrypoints=web"
       - "traefik.docker.network=podman1"
       - "traefik.http.services.whoami.loadbalancer.server.port=8080"
+      # The same route for maia's Traefik, which reads it from traefik-kop. This host's Traefik ignores these labels.
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.enable=true"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.http.routers.whoami.rule=Host(`{{ whoami_host }}`)"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.http.routers.whoami.entrypoints=web"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.docker.network=podman1"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.http.services.whoami.loadbalancer.server.port=8080"
 
 networks:
   podman1:

@@ -19,7 +19,7 @@ traefik:
       - nc
       - -ll
       - -p
-      - "2375"
+      - "6379"
       - -s
       - 127.0.0.1
       - -e
@@ -54,8 +54,18 @@ traefik:
   # See [CLI Reference](https://docs.traefik.io/reference/static-configuration/cli/)
   # Use curly braces to pass values: `helm install --set="additionalArguments={--providers.kubernetesingress.ingressclass=traefik-internal,--log.level=DEBUG}"`
   additionalArguments:
-  - "--providers.docker.endpoint=tcp://127.0.0.1:2375"
-  - "--providers.docker.exposedbydefault=false"
+  - "--providers.redis.endpoints=127.0.0.1:6379"
+  # Traefik ignores environment variables when it gets arguments, so the password cannot come from TRAEFIK_PROVIDERS_REDIS_PASSWORD.
+  - "--providers.redis.password=$(PODMAN_REDIS_PASSWORD)"
+
+  # Additional Environment variables to be passed to Traefik's binary
+  env:
+  # The routes of the Podman host that traefik-kop publishes to its Redis, reached through the sidecar.
+  - name: PODMAN_REDIS_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: traefik-podman-ssh
+        key: redis-password
 
   # -- [Pod Security Context](https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#security-context)
   # @default -- See _values.yaml_
