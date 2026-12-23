@@ -8,7 +8,20 @@
   - name: REPLICAS_FILE
     value: /run/secrets/nebula-sync/replicas
   - name: FULL_SYNC
+    value: "false"
+{{- $exclude := .configExclude | default dict }}
+{{- range $section := list "dns" "dhcp" "ntp" "resolver" "database" "misc" "debug" }}
+  - name: SYNC_CONFIG_{{ upper $section }}
     value: "true"
+{{- with get $exclude $section }}
+  - name: SYNC_CONFIG_{{ upper $section }}_EXCLUDE
+    value: {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- range $table := list "DHCP_LEASES" "GROUP" "AD_LIST" "AD_LIST_BY_GROUP" "DOMAIN_LIST" "DOMAIN_LIST_BY_GROUP" "CLIENT" "CLIENT_BY_GROUP" }}
+  - name: SYNC_GRAVITY_{{ $table }}
+    value: "true"
+{{- end }}
   - name: RUN_GRAVITY
     value: {{ $.gravity | quote }}
 {{- if not $.gravity }}
