@@ -7,5 +7,5 @@ spec:
   dnsNames:
   - "{{ .Values.keycloak.ingressHost }}"
   issuerRef:
-    name: letsencrypt-production
+    name: letsencrypt-cloudflare-production
     kind: ClusterIssuer

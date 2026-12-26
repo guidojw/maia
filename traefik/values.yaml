@@ -92,6 +92,17 @@ traefik:
       # use `kubectl port-forward` or create a secure ingress
       expose:
         default: true
+    web:
+      http:
+        redirections:
+          # -- Port Redirections
+          # Added in 2.2, one can make permanent redirects via entrypoints.
+          # Same sets of parameters: to, scheme, permanent and priority.
+          # https://doc.traefik.io/traefik/reference/install-configuration/entrypoints/#configuration-example
+          entryPoint:
+            to: websecure
+            scheme: https
+            permanent: true
     websecure:
       forwardedHeaders:
           # -- Trust forwarded headers information (X-Forwarded-*).
@@ -148,18 +159,8 @@ traefik:
       dnsNames:
       - "{{ .Values.global.ingressHost }}"
       issuerRef:
-        name: letsencrypt-production
+        name: letsencrypt-cloudflare-production
         kind: ClusterIssuer
-
-  # Replace with web.redirections in the future when the DNS01 challenge is used.
-  - apiVersion: traefik.io/v1alpha1
-    kind: Middleware
-    metadata:
-      name: https-redirect
-    spec:
-      redirectScheme:
-        scheme: https
-        permanent: true
 
   - apiVersion: traefik.io/v1alpha1
     kind: Middleware
