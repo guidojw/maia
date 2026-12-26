@@ -55,7 +55,6 @@ traefik:
       - websecure
       # -- Additional ingressRoute middlewares (e.g. for authentication)
       middlewares:
-      - name: https-redirect
       - name: dashboard-auth
       # -- TLS options (e.g. secret containing certificate)
       tls:
