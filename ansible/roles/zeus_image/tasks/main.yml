@@ -1,0 +1,94 @@
+---
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ zeus_image_owner }}"
+    mode: '0755'
+  loop:
+    - "{{ zeus_image_dir }}"
+    - "{{ zeus_image_dir }}/mnt"
+
+- name: Download the Raspberry Pi OS image
+  ansible.builtin.get_url:
+    url: "{{ zeus_image_url }}"
+    dest: "{{ zeus_image_dir }}/{{ zeus_image_url | basename }}"
+    checksum: "sha256:{{ zeus_image_sha256 }}"
+    owner: "{{ zeus_image_owner }}"
+    mode: '0644'
+  register: zeus_image_download
+
+# A fresh copy of the image every time, so the result does not depend on an earlier run.
+- name: Unpack the image
+  ansible.builtin.shell:
+    cmd: xz --decompress --stdout '{{ zeus_image_download.dest }}' > '{{ zeus_image_dir }}/zeus.img'
+  changed_when: true
+
+- name: Customise the image
+  block:
+    - name: Attach the image to a loop device
+      ansible.builtin.command: losetup --find --show --partscan '{{ zeus_image_dir }}/zeus.img'
+      become: true
+      register: zeus_image_loop
+      changed_when: true
+
+    - name: Wait for the partitions
+      ansible.builtin.wait_for:
+        path: "{{ zeus_image_loop.stdout }}p1"
+        timeout: 30
+
+    - name: Mount the boot partition
+      ansible.builtin.command: "mount {{ zeus_image_loop.stdout }}p1 '{{ zeus_image_dir }}/mnt'"
+      become: true
+      changed_when: true
+
+    - name: Write the cloud-init seed
+      ansible.builtin.include_tasks: seed.yml
+      vars:
+        zeus_image_seed_dir: "{{ zeus_image_dir }}/mnt"
+
+  always:
+    - name: Unmount the boot partition
+      ansible.builtin.command: "umount '{{ zeus_image_dir }}/mnt'"
+      become: true
+      changed_when: true
+      failed_when: false
+
+    - name: Detach the loop device
+      ansible.builtin.command: losetup --detach {{ zeus_image_loop.stdout }}
+      become: true
+      changed_when: true
+      failed_when: false
+      when: zeus_image_loop is defined and zeus_image_loop.stdout is defined
+
+- name: Compress the image
+  ansible.builtin.shell:
+    cmd: xz --threads=0 --stdout '{{ zeus_image_dir }}/zeus.img' > '{{ zeus_image_dir }}/zeus.img.xz'
+  changed_when: true
+
+- name: Test the compressed image
+  ansible.builtin.command: xz --test '{{ zeus_image_dir }}/zeus.img.xz'
+  changed_when: false
+
+- name: Write the checksum
+  ansible.builtin.shell:
+    cmd: cd '{{ zeus_image_dir }}' && sha256sum zeus.img.xz > zeus.img.xz.sha256
+  changed_when: true
+
+- name: Set the owner of the result
+  ansible.builtin.file:
+    path: "{{ zeus_image_dir }}/{{ item }}"
+    owner: "{{ zeus_image_owner }}"
+  loop: [zeus.img.xz, zeus.img.xz.sha256]
+
+- name: Remove the unpacked image
+  ansible.builtin.file:
+    path: "{{ zeus_image_dir }}/zeus.img"
+    state: absent
+
+- name: Copy the script that installs the image on the Pi
+  ansible.builtin.copy:
+    src: zeus-reimage
+    dest: "{{ zeus_image_dir }}/zeus-reimage"
+    owner: "{{ zeus_image_owner }}"
+    mode: '0755'

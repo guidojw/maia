@@ -1,0 +1,260 @@
+#!/bin/bash
+# Installs a new image of zeus on the running Raspberry Pi, over SSH, without touching the SD card while it is in use.
+#
+#   zeus-reimage stage    Run from the current system on the SD card. Writes the new root file system to a new partition at the
+#                         end of the data disk (the staging system), prepares its boot files and copies the identity of this
+#                         system to it. Changes nothing about how the Pi boots.
+#   zeus-reimage switch   Makes the Pi boot the staging system at the next reboot, with a guard that goes back to the current
+#                         system when the WireGuard tunnel does not come up.
+#   zeus-reimage final    Run from the staging system. Writes the image to the SD card and copies the identity to it.
+#   zeus-reimage cleanup  Run from the new system on the SD card. Wipes and deletes the staging partition and the image.
+#
+# Run it as root, from a directory on the data disk with zeus.img.xz and zeus.img.xz.sha256 (WORK, below). See the README.
+set -euo pipefail
+
+SD=${SD:-/dev/mmcblk0}             # the SD card
+DISK=${DISK:-/dev/sda}             # the data disk, with free space at the end
+WORK=${WORK:-/mnt/hdd1/reimage}    # image and checksum
+STAGE_SIZE=${STAGE_SIZE:-8GiB}     # size of the staging partition
+STAGE_LABEL=zeus-stage
+STAGE_PREFIX=zeus-stage            # directory on the boot partition with the boot files of the staging system
+STAGE_MNT=/mnt/zeus-stage
+BOOT=${BOOT:-/boot/firmware}
+IDENTITY=${IDENTITY:-/}            # root of the system whose identity is copied, for tests
+ROOT_SOURCE=${ROOT_SOURCE:-$(findmnt -no SOURCE /)}
+
+# The files that make this Pi the same machine: its SSH host keys, its WireGuard configuration and its machine ID.
+IDENTITY_FILES=(etc/ssh/ssh_host_* etc/wireguard etc/machine-id)
+
+die() { echo "error: $*" >&2; exit 1; }
+say() { echo "== $*"; }
+
+part() { # the partition $2 of the disk $1
+  case $1 in *[0-9]) echo "${1}p$2" ;; *) echo "${1}$2" ;; esac
+}
+
+need_root() { [ "$(id -u)" = 0 ] || die "run as root (sudo)"; }
+
+stage_partition() { # the staging partition, empty when there is none
+  lsblk -rno PATH,LABEL "$DISK" | awk -v l="$STAGE_LABEL" '$2 == l { print $1 }'
+}
+
+LOOP=
+MOUNTS=()
+cleanup_mounts() {
+  local m
+  for m in "${MOUNTS[@]:-}"; do [ -n "$m" ] && umount "$m" 2>/dev/null || true; done
+  [ -n "$LOOP" ] && losetup --detach "$LOOP" 2>/dev/null || true
+}
+trap cleanup_mounts EXIT
+
+attach_image() { # unpacks nothing, uses $WORK/zeus.img
+  [ -f "$WORK/zeus.img" ] || die "$WORK/zeus.img is missing, run stage first"
+  LOOP=$(losetup --find --show --partscan "$WORK/zeus.img")
+  udevadm settle 2>/dev/null || true
+  [ -b "${LOOP}p2" ] || die "${LOOP}p2 does not appear"
+}
+
+mount_to() { # device directory [options]
+  mkdir -p "$2"
+  mount ${3:+-o "$3"} "$1" "$2"
+  MOUNTS=("$2" "${MOUNTS[@]:-}")
+}
+
+copy_identity() { # target root
+  local f
+  for f in "${IDENTITY_FILES[@]}"; do
+    f=${f#/}
+    ( cd "$IDENTITY" && for g in $f; do [ -e "$g" ] || continue; mkdir -p "$1/$(dirname "$g")"; cp -a "$g" "$1/$g"; done )
+  done
+  [ -f "$1/etc/wireguard/wg0.conf" ] || echo "warning: no /etc/wireguard/wg0.conf in the identity, there is no tunnel after the boot" >&2
+}
+
+fix_uuids() { # target root, root device, boot device, replaces the PARTUUIDs of the image in /etc/fstab
+  local root_uuid boot_uuid
+  root_uuid=$(blkid -s UUID -o value "$2"); boot_uuid=$(blkid -s UUID -o value "$3")
+  sed -i -E "s#^PARTUUID=[0-9a-f]+-02#UUID=$root_uuid#; s#^PARTUUID=[0-9a-f]+-01#UUID=$boot_uuid#" "$1/etc/fstab"
+}
+
+install_guard() { # target root, the staging system only
+  install -D -m 0755 /dev/stdin "$1/usr/local/sbin/zeus-boot-guard" <<'GUARD'
+#!/bin/sh
+# Only runs on a system that zeus-reimage staged (the unit needs /etc/zeus-boot-guard). Waits for a handshake of the WireGuard
+# tunnel. If there is none within the time limit, puts back the config.txt of the previous system and reboots into it.
+set -u
+interface=wg0
+limit=$(( ${GUARD_MINUTES:-20} * 60 ))
+start=$(date +%s)
+
+while [ $(( $(date +%s) - start )) -lt "$limit" ]; do
+  handshake=$(wg show "$interface" latest-handshakes 2>/dev/null | awk '$2 > m { m = $2 } END { print m + 0 }')
+  if [ "$handshake" -gt 0 ] && [ $(( $(date +%s) - handshake )) -lt 180 ]; then
+    logger -t zeus-boot-guard "tunnel is up, staying on this system"
+    rm -f /etc/zeus-boot-guard
+    exit 0
+  fi
+  sleep 10
+done
+
+logger -t zeus-boot-guard "no tunnel after $limit seconds, going back to the previous system"
+mount -o remount,rw /boot/firmware 2>/dev/null
+# The seed goes back too, so cloud-init of the previous system does not read the one of the new system.
+for f in user-data meta-data network-config; do
+  [ -e "/boot/firmware/$f.zeus-orig" ] && cp -a "/boot/firmware/$f.zeus-orig" "/boot/firmware/$f"
+done
+cp /boot/firmware/config.txt.zeus-orig /boot/firmware/config.txt && sync && systemctl reboot
+GUARD
+  install -D -m 0644 /dev/stdin "$1/etc/systemd/system/zeus-boot-guard.service" <<'UNIT'
+[Unit]
+Description=Go back to the previous system when the tunnel does not come up
+ConditionPathExists=/etc/zeus-boot-guard
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/zeus-boot-guard
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  mkdir -p "$1/etc/systemd/system/multi-user.target.wants"
+  ln -sf /etc/systemd/system/zeus-boot-guard.service "$1/etc/systemd/system/multi-user.target.wants/zeus-boot-guard.service"
+  touch "$1/etc/zeus-boot-guard"
+}
+
+stage() {
+  need_root
+  [ "$ROOT_SOURCE" = "$(part "$SD" 2)" ] || die "stage runs from the system on the SD card, the root is $ROOT_SOURCE"
+  [ -z "$(stage_partition)" ] || die "a staging partition exists already ($(stage_partition)), run cleanup or delete it first"
+  ( cd "$WORK" && sha256sum --check --status zeus.img.xz.sha256 ) || die "the checksum of $WORK/zeus.img.xz does not match"
+
+  say "unpacking the image"
+  xz --decompress --stdout "$WORK/zeus.img.xz" > "$WORK/zeus.img"
+  attach_image
+
+  say "creating the staging partition of $STAGE_SIZE at the end of $DISK"
+  local before after
+  before=$(lsblk -rno NAME "$DISK" | sort)
+  echo ",$STAGE_SIZE,L" | sfdisk --append --no-reread --quiet "$DISK"
+  partx --add "$DISK" 2>/dev/null || true
+  udevadm settle 2>/dev/null || true
+  after=$(lsblk -rno NAME "$DISK" | sort)
+  local name; name=$(comm -13 <(echo "$before") <(echo "$after") | head -n1)
+  [ -n "$name" ] || die "the new partition does not appear"
+  local stage=/dev/$name
+
+  say "writing the root file system to $stage"
+  dd if="${LOOP}p2" of="$stage" bs=4M conv=fsync status=none
+  e2fsck -fy "$stage" >/dev/null 2>&1 || [ $? -le 1 ]
+  tune2fs -U random -L "$STAGE_LABEL" "$stage" >/dev/null
+  resize2fs "$stage" >/dev/null 2>&1
+
+  mount_to "$stage" "$STAGE_MNT"
+  # cloud-init reads the seed from the boot partition, this drop-in makes it wait for the mount, see the README.
+  grep -qx 'RequiresMountsFor=/boot/firmware' "$STAGE_MNT"/usr/lib/systemd/system/cloud-init-main.service.d/*.conf \
+    || die "the image does not make cloud-init wait for $BOOT, it could miss its seed at the boot"
+  fix_uuids "$STAGE_MNT" "$stage" "$(part "$SD" 1)"
+  copy_identity "$STAGE_MNT"
+  install_guard "$STAGE_MNT"
+
+  say "preparing the boot files in $BOOT/$STAGE_PREFIX"
+  mount_to "${LOOP}p1" "$WORK/boot"
+  local d=$BOOT/$STAGE_PREFIX
+  rm -rf "$d"; mkdir -p "$d"
+  cp -a "$WORK"/boot/*.dtb "$WORK/boot/overlays" "$WORK"/boot/kernel*.img "$WORK"/boot/initramfs* "$d/"
+  sed -E "s#root=[^ ]+#root=UUID=$(blkid -s UUID -o value "$stage")#; s# resize( |\$)#\1#" "$WORK/boot/cmdline.txt" > "$d/cmdline.txt"
+  cp -a "$WORK/boot/user-data" "$WORK/boot/meta-data" "$WORK/boot/network-config" "$d/"
+
+  say "staged, nothing about the boot has changed yet. Next: $0 switch"
+}
+
+switch() {
+  need_root
+  [ "$ROOT_SOURCE" = "$(part "$SD" 2)" ] || die "switch runs from the system on the SD card, the root is $ROOT_SOURCE"
+  [ -n "$(stage_partition)" ] && [ -d "$BOOT/$STAGE_PREFIX" ] || die "nothing is staged, run stage first"
+  grep -qx 'os_prefix=.*' "$BOOT/config.txt" && die "config.txt has an os_prefix already"
+  [ "$(grep -E '^\[' "$BOOT/config.txt" | tail -n 1)" = "[all]" ] || die "the last section of config.txt is not [all]"
+
+  # The staging system configures itself from its seed, so a seed that cloud-init rejects would leave it without a user.
+  if command -v cloud-init >/dev/null; then
+    cloud-init schema --config-file "$BOOT/$STAGE_PREFIX/user-data" >/dev/null || die "cloud-init does not accept $BOOT/$STAGE_PREFIX/user-data"
+  else
+    echo "warning: cloud-init is not installed here, the seed is not checked" >&2
+  fi
+  grep -q '^user:' "$BOOT/$STAGE_PREFIX/user-data" || die "the seed has no user, nobody could log in to the staging system"
+
+  # cloud-init reads its seed from the root of the boot partition, so the staging system needs the new one there.
+  local f
+  for f in user-data meta-data network-config; do
+    [ -e "$BOOT/$f.zeus-orig" ] || cp -a "$BOOT/$f" "$BOOT/$f.zeus-orig"
+    cp -a "$BOOT/$STAGE_PREFIX/$f" "$BOOT/$f"
+  done
+  [ -e "$BOOT/config.txt.zeus-orig" ] || cp -a "$BOOT/config.txt" "$BOOT/config.txt.zeus-orig"
+  printf 'os_prefix=%s/\n' "$STAGE_PREFIX" >> "$BOOT/config.txt"
+  sync
+  say "the next boot is the staging system. $BOOT/config.txt now ends with:"
+  tail -n 3 "$BOOT/config.txt"
+  echo "Reboot when ready. If the tunnel is not up within 20 minutes after the boot, the guard boots this system again."
+}
+
+final() {
+  need_root
+  local stage; stage=$(stage_partition)
+  [ -n "$stage" ] && [ "$ROOT_SOURCE" = "$stage" ] || die "final runs from the staging system, the root is $ROOT_SOURCE"
+  [ -f "$WORK/zeus.img" ] || die "$WORK/zeus.img is missing"
+  # The system on the SD card configures itself in the same way, there is no way back once it is written.
+  if [ "${FORCE:-}" != yes ] && command -v cloud-init >/dev/null; then
+    cloud-init status | grep -q 'status: done' || die "cloud-init has not finished on this system (cloud-init status), fix that first"
+  fi
+  attach_image
+  local size_p1 size_p2 sd1 sd2
+  sd1=$(part "$SD" 1); sd2=$(part "$SD" 2)
+  size_p1=$(blockdev --getsize64 "${LOOP}p1"); size_p2=$(blockdev --getsize64 "${LOOP}p2")
+  [ "$size_p1" -le "$(blockdev --getsize64 "$sd1")" ] || die "the boot partition of the image does not fit on $sd1"
+  [ "$size_p2" -le "$(blockdev --getsize64 "$sd2")" ] || die "the root partition of the image does not fit on $sd2"
+
+  say "this erases $sd1 and $sd2, the system that the Pi has booted from until now"
+  if [ "${YES:-}" != yes ]; then
+    read -r -p "Type YES to continue: " answer
+    [ "$answer" = YES ] || die "cancelled"
+  fi
+  umount "$BOOT" 2>/dev/null || true
+  say "writing the boot and root partitions"
+  dd if="${LOOP}p1" of="$sd1" bs=4M conv=fsync status=none
+  dd if="${LOOP}p2" of="$sd2" bs=4M conv=fsync status=none
+  e2fsck -fy "$sd2" >/dev/null 2>&1 || [ $? -le 1 ]
+  resize2fs "$sd2" >/dev/null 2>&1
+
+  mount_to "$sd2" /mnt/zeus-new
+  mount_to "$sd1" /mnt/zeus-new/boot/firmware
+  fix_uuids /mnt/zeus-new "$sd2" "$sd1"
+  sed -i -E "s#root=[^ ]+#root=UUID=$(blkid -s UUID -o value "$sd2")#; s# resize( |\$)#\1#" /mnt/zeus-new/boot/firmware/cmdline.txt
+  copy_identity /mnt/zeus-new
+  sync
+  say "the SD card has the new system. Check, then reboot: $(grep -c . /mnt/zeus-new/etc/fstab) fstab lines, $(grep -o 'root=[^ ]*' /mnt/zeus-new/boot/firmware/cmdline.txt)"
+}
+
+cleanup() {
+  need_root
+  [ "$ROOT_SOURCE" = "$(part "$SD" 2)" ] || die "cleanup runs from the new system on the SD card, the root is $ROOT_SOURCE"
+  local stage; stage=$(stage_partition)
+  if [ -n "$stage" ]; then
+    say "wiping $stage, it holds a copy of the SSH host keys and the WireGuard configuration"
+    # dd ends with "No space left on device" when it has filled the partition, which is the intention.
+    dd if=/dev/zero of="$stage" bs=4M conv=fsync status=none 2>/dev/null || true
+    local number; number=$(echo "$stage" | grep -oE '[0-9]+$')
+    sfdisk --delete --no-reread "$DISK" "$number"
+    partx --delete --nr "$number" "$DISK" 2>/dev/null || true
+  fi
+  say "removing $WORK"
+  rm -rf "$WORK"
+  echo "The data disk keeps the free space at its end. The SD card may still hold the old system in unused blocks, see the README."
+}
+
+case ${1:-} in
+  stage) stage ;;
+  switch) switch ;;
+  final) final ;;
+  cleanup) cleanup ;;
+  *) sed -n '2,13p' "$0"; exit 2 ;;
+esac

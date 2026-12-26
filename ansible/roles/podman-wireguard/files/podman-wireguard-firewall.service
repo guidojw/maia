@@ -1,0 +1,18 @@
+[Unit]
+Description=Reach the Podman containers over WireGuard only
+Documentation=file:///etc/podman-wireguard.nft
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target podman-restart.service shutdown.target
+After=sysinit.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/podman-wireguard.nft
+ExecReload=/usr/sbin/nft -f /etc/podman-wireguard.nft
+ExecStop=-/usr/sbin/nft delete table inet podman_wireguard
+
+[Install]
+WantedBy=multi-user.target

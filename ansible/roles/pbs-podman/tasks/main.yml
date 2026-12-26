@@ -1,0 +1,180 @@
+---
+- name: Check the required variables
+  ansible.builtin.assert:
+    that:
+      - pbs_podman_address | length > 0
+      - (pbs_podman_admin_user | length > 0) == (pbs_podman_admin_password | length > 0)
+    fail_msg: pbs_podman_address is required, and pbs_podman_admin_user and pbs_podman_admin_password go together.
+    quiet: true
+  no_log: true
+
+- name: Read the controllers of the cgroups
+  ansible.builtin.slurp:
+    src: /sys/fs/cgroup/cgroup.controllers
+  register: pbs_podman_controllers
+  when: pbs_podman_memory | length > 0
+
+- name: Check that the memory controller is on
+  ansible.builtin.assert:
+    that: "'memory' in (pbs_podman_controllers.content | b64decode).split()"
+    fail_msg: pbs_podman_memory needs the memory cgroup, which is off. Set zeus_image_cmdline_args (cgroup_enable=memory cgroup_memory=1), see the README, and reboot.
+    quiet: true
+  when: pbs_podman_memory | length > 0 and not ansible_check_mode
+
+- name: Check that the data is on a volume of its own
+  ansible.builtin.assert:
+    that: >-
+      ansible_facts['mounts'] | selectattr('mount', '!=', '/')
+      | selectattr('mount', 'in', pbs_podman_data) | list | length > 0
+    fail_msg: "{{ pbs_podman_data }} is not on a mounted volume, it would fill the SD card"
+    quiet: true
+
+- name: Create the directory of the image build
+  ansible.builtin.file:
+    path: /opt/pbs-podman
+    state: directory
+    mode: '0755'
+
+# The URL redirects, the file is the key of the apt repository.
+- name: Download the signing key of the Lierfang repository
+  ansible.builtin.get_url:
+    url: https://mirrors.lierfang.com/pxcloud/lierfang.gpg
+    dest: /opt/pbs-podman/lierfang.gpg
+    mode: '0644'
+  register: pbs_podman_key
+
+- name: Deploy the Containerfile
+  ansible.builtin.template:
+    src: Containerfile.j2
+    dest: /opt/pbs-podman/Containerfile
+    mode: '0644'
+  register: pbs_podman_containerfile
+
+- name: Look for the image
+  ansible.builtin.command:
+    cmd: podman image exists localhost/pbs:{{ pbs_podman_version }}
+  register: pbs_podman_image
+  changed_when: false
+  failed_when: pbs_podman_image.rc not in [0, 1]
+  check_mode: false
+
+- name: Build the image
+  ansible.builtin.command:
+    argv:
+      - podman
+      - build
+      - --build-arg=PBS_VERSION={{ pbs_podman_version }}
+      - --tag=localhost/pbs:{{ pbs_podman_version }}
+      - --file=/opt/pbs-podman/Containerfile
+      - /opt/pbs-podman
+  when: pbs_podman_image.rc == 1 or pbs_podman_key is changed or pbs_podman_containerfile is changed
+  changed_when: true
+  notify: Restart Proxmox Backup Server
+
+- name: Create the data directories
+  ansible.builtin.file:
+    path: "{{ pbs_podman_data }}"
+    state: directory
+    mode: '0755'
+
+# The user backup (34) of the image owns these. The services create their files in them at the first start, the image has
+# none. The log directory belongs to root, as in the image.
+- name: Create the directories of the server
+  ansible.builtin.file:
+    path: "{{ pbs_podman_data }}/{{ item.name }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { name: etc, owner: "34", mode: '0700' }
+    - { name: lib, owner: "34", mode: '0755' }
+    - { name: log, owner: "0", mode: '0755' }
+    - { name: datastore, owner: "34", mode: '0755' }
+
+- name: Deploy the container unit
+  ansible.builtin.template:
+    src: pbs.container.j2
+    dest: /etc/containers/systemd/pbs.container
+    mode: '0644'
+  notify: Restart Proxmox Backup Server
+
+- name: Start Proxmox Backup Server
+  ansible.builtin.systemd:
+    name: pbs.service
+    state: started
+    daemon_reload: true
+
+- name: Wait for the web interface in the container
+  ansible.builtin.command:
+    cmd: podman exec pbs systemctl is-active proxmox-backup-proxy
+  register: pbs_podman_proxy
+  changed_when: false
+  check_mode: false
+  until: pbs_podman_proxy.rc == 0
+  retries: 60
+  delay: 5
+  when: not ansible_check_mode
+
+- name: Read the datastores
+  ansible.builtin.command:
+    cmd: podman exec pbs proxmox-backup-manager datastore list --output-format json
+  register: pbs_podman_datastores
+  changed_when: false
+  check_mode: false
+  when: pbs_podman_datastore_name | length > 0
+
+# Creating the chunk store takes minutes on a hard disk. The command can give up waiting for the task, which keeps running.
+- name: Create the datastore
+  ansible.builtin.command:
+    cmd: podman exec pbs proxmox-backup-manager datastore create {{ pbs_podman_datastore_name }} /datastore
+  register: pbs_podman_datastore_create
+  when:
+    - pbs_podman_datastore_name | length > 0
+    - pbs_podman_datastore_name not in (pbs_podman_datastores.stdout | from_json | map(attribute='name') | list)
+  changed_when: true
+  failed_when: pbs_podman_datastore_create.rc != 0 and 'status unknown' not in pbs_podman_datastore_create.stderr
+
+# The datastore is in the list when the task has ended.
+- name: Wait for the datastore
+  ansible.builtin.command:
+    cmd: podman exec pbs proxmox-backup-manager datastore list --output-format json
+  register: pbs_podman_datastores_after
+  changed_when: false
+  check_mode: false
+  until: pbs_podman_datastore_name in (pbs_podman_datastores_after.stdout | from_json | map(attribute='name') | list)
+  retries: 120
+  delay: 10
+  when: pbs_podman_datastore_create is changed
+
+- name: Read the users
+  ansible.builtin.command:
+    cmd: podman exec pbs proxmox-backup-manager user list --output-format json
+  register: pbs_podman_users
+  changed_when: false
+  check_mode: false
+  when: pbs_podman_admin_user | length > 0
+
+- name: Create the admin user
+  ansible.builtin.command:
+    argv:
+      - podman
+      - exec
+      - pbs
+      - proxmox-backup-manager
+      - user
+      - create
+      - "{{ pbs_podman_admin_user }}"
+      - --password
+      - "{{ pbs_podman_admin_password }}"
+  when:
+    - pbs_podman_admin_user | length > 0
+    - pbs_podman_admin_user not in (pbs_podman_users.stdout | from_json | map(attribute='userid') | list)
+  changed_when: true
+  no_log: true
+
+- name: Give the admin user the Admin role
+  ansible.builtin.command:
+    cmd: podman exec pbs proxmox-backup-manager acl update / Admin --auth-id {{ pbs_podman_admin_user }}
+  when: pbs_podman_admin_user | length > 0
+  changed_when: false

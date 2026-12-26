@@ -4,78 +4,79 @@
     update_cache: yes
     cache_valid_time: 3600
 
-- name: Install podman, podman-compose and socat
+- name: Install the Podman packages
   ansible.builtin.apt:
-    name:
-      - podman
-      - podman-compose
-      - socat
+    name: "{{ podman_packages }}"
     state: present
+    install_recommends: "{{ podman_install_recommends }}"
 
-- name: Create podman group
-  ansible.builtin.group:
-    name: podman
-    state: present
+- name: Give the podman group access to the Podman socket
+  when: podman_socket
+  block:
+    - name: Create podman group
+      ansible.builtin.group:
+        name: podman
+        state: present
 
-- name: Add the user to the podman group
-  ansible.builtin.user:
-    name: "{{ ansible_user }}"
-    groups: podman
-    append: yes
+    - name: Add the user to the podman group
+      ansible.builtin.user:
+        name: "{{ ansible_user }}"
+        groups: podman
+        append: yes
 
-- name: Create podman socket drop-in directory
-  ansible.builtin.file:
-    path: /etc/systemd/system/podman.socket.d
-    state: directory
-    mode: '0755'
+    - name: Create podman socket drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/podman.socket.d
+        state: directory
+        mode: '0755'
 
-# The forced command of the tunnel key runs as the user, so the user needs access to the socket and its directory.
-- name: Give the podman group access to the podman socket directory
-  ansible.builtin.copy:
-    dest: /etc/tmpfiles.d/podman.conf
-    content: |
-      d /run/podman 0750 root podman -
-    mode: '0644'
-  register: podman_tmpfiles
+    # The forced command of the tunnel key runs as the user, so the user needs access to the socket and its directory.
+    - name: Give the podman group access to the podman socket directory
+      ansible.builtin.copy:
+        dest: /etc/tmpfiles.d/podman.conf
+        content: |
+          d /run/podman 0750 root podman -
+        mode: '0644'
+      register: podman_tmpfiles
 
-- name: Apply the podman socket directory permissions
-  ansible.builtin.command:
-    cmd: systemd-tmpfiles --create /etc/tmpfiles.d/podman.conf
-  when: podman_tmpfiles.changed
+    - name: Apply the podman socket directory permissions
+      ansible.builtin.command:
+        cmd: systemd-tmpfiles --create /etc/tmpfiles.d/podman.conf
+      when: podman_tmpfiles.changed
 
-- name: Give the podman group access to the podman socket
-  ansible.builtin.copy:
-    dest: /etc/systemd/system/podman.socket.d/group.conf
-    content: |
-      [Socket]
-      SocketGroup=podman
-    mode: '0644'
-  register: podman_socket_dropin
+    - name: Give the podman group access to the podman socket
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/podman.socket.d/group.conf
+        content: |
+          [Socket]
+          SocketGroup=podman
+        mode: '0644'
+      register: podman_socket_dropin
 
-- name: Enable podman socket
-  ansible.builtin.systemd:
-    name: podman.socket
-    state: "{{ 'restarted' if podman_socket_dropin.changed else 'started' }}"
-    enabled: true
-    daemon_reload: yes
+    - name: Enable podman socket
+      ansible.builtin.systemd:
+        name: podman.socket
+        state: "{{ 'restarted' if podman_socket_dropin.changed else 'started' }}"
+        enabled: true
+        daemon_reload: yes
+
+    - name: Verify podman socket is listening
+      ansible.builtin.stat:
+        path: /run/podman/podman.sock
+      register: podman_socket_stat
+      until: podman_socket_stat.stat.exists
+      retries: 5
+      delay: 2
+
+    - name: Display podman socket status
+      ansible.builtin.debug:
+        msg: "podman socket is at {{ podman_socket_stat.stat.path }}"
 
 # Starts the containers with the restart policy always at boot.
 - name: Enable podman restart service
   ansible.builtin.systemd:
     name: podman-restart.service
     enabled: true
-
-- name: Verify podman socket is listening
-  ansible.builtin.stat:
-    path: /run/podman/podman.sock
-  register: podman_socket
-  until: podman_socket.stat.exists
-  retries: 5
-  delay: 2
-
-- name: Display podman socket status
-  ansible.builtin.debug:
-    msg: "podman socket is at {{ podman_socket.stat.path }}"
 
 # Forwarding stops the kernel from accepting router advertisements unless accept_ra is 2.
 - name: Enable IP forwarding for routed container addresses
@@ -89,6 +90,7 @@
     - { name: net.ipv4.ip_forward, value: '1' }
     - { name: net.ipv6.conf.all.forwarding, value: '1' }
     - { name: net.ipv6.conf.eth0.accept_ra, value: '2' }
+  when: podman_forwarding
 
 - name: Create dual-stack network
   ansible.builtin.command:
@@ -96,21 +98,26 @@
   register: network_creation
   failed_when: network_creation.rc != 0 and "already exists" not in network_creation.stderr
   changed_when: network_creation.rc == 0
+  when: podman_network_create
 
 - name: Verify podman installation
   ansible.builtin.command:
     cmd: podman --version
   register: podman_version
+  when: not ansible_check_mode
 
 - name: Display podman version
   ansible.builtin.debug:
     msg: "{{ podman_version.stdout }}"
+  when: not ansible_check_mode
 
 - name: Verify podman-compose installation
   ansible.builtin.command:
     cmd: podman-compose --version
   register: podman_compose_version
+  when: "'podman-compose' in podman_packages and not ansible_check_mode"
 
 - name: Display podman-compose version
   ansible.builtin.debug:
     msg: "{{ podman_compose_version.stdout }}"
+  when: "'podman-compose' in podman_packages and not ansible_check_mode"

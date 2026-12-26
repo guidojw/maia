@@ -1,0 +1,6 @@
+---
+- name: Restart rclone
+  ansible.builtin.systemd:
+    name: rclone.service
+    state: restarted
+    daemon_reload: true

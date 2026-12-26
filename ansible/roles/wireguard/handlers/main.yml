@@ -1,0 +1,7 @@
+---
+# Reloads the peers with wg syncconf, which does not interrupt the tunnel. It does not apply a changed address, restart the
+# service for that.
+- name: Reload WireGuard
+  ansible.builtin.systemd:
+    name: "wg-quick@{{ wireguard_interface }}.service"
+    state: reloaded

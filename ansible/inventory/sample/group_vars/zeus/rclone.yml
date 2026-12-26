@@ -1,0 +1,2 @@
+# Public keys of the clients of the SFTP server, one line each as in an authorized_keys file, required.
+rclone_podman_authorized_keys: []

@@ -1,0 +1,140 @@
+---
+- name: Check that the WireGuard address is set
+  ansible.builtin.assert:
+    that: podman_wireguard_address | length > 0
+    fail_msg: podman_wireguard_address is required
+
+- name: Check that the WireGuard address belongs to this host
+  ansible.builtin.assert:
+    that: podman_wireguard_address in ansible_facts['all_ipv4_addresses']
+    fail_msg: "{{ podman_wireguard_address }} is not an address of this host, is the tunnel up?"
+
+- name: Check that the storage is a mount of its own
+  ansible.builtin.assert:
+    that: ansible_facts['mounts'] | selectattr('mount', 'equalto', podman_wireguard_storage) | list | length > 0
+    fail_msg: "{{ podman_wireguard_storage }} is not mounted, Podman would fill the SD card"
+
+- name: Install nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+    install_recommends: false
+
+- name: Deploy the firewall rules
+  ansible.builtin.template:
+    src: podman-wireguard.nft.j2
+    dest: /etc/podman-wireguard.nft
+    mode: '0644'
+  notify: Reload the Podman WireGuard firewall
+
+- name: Deploy the firewall service
+  ansible.builtin.copy:
+    src: podman-wireguard-firewall.service
+    dest: /etc/systemd/system/podman-wireguard-firewall.service
+    mode: '0644'
+
+- name: Enable and start the firewall service
+  ansible.builtin.systemd:
+    name: podman-wireguard-firewall.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Create the drop-in directory of the restart service
+  ansible.builtin.file:
+    path: /etc/systemd/system/podman-restart.service.d
+    state: directory
+    mode: '0755'
+
+# The containers must not start into the SD card when the volume is missing, or without the firewall.
+- name: Make the restart service wait for the storage and the firewall
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/podman-restart.service.d/podman-wireguard.conf
+    content: |
+      [Unit]
+      RequiresMountsFor={{ podman_wireguard_storage }}
+      Requires=podman-wireguard-firewall.service
+      After=podman-wireguard-firewall.service
+    mode: '0644'
+
+# Starts the containers with the restart policy always at boot.
+- name: Enable the restart service
+  ansible.builtin.systemd:
+    name: podman-restart.service
+    enabled: true
+    daemon_reload: true
+
+- name: Read where Podman keeps its data
+  ansible.builtin.command:
+    cmd: podman info --format '{% raw %}{{.Store.GraphRoot}}{% endraw %}'
+  register: podman_wireguard_graph_root
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Check that Podman keeps its data on the storage volume
+  ansible.builtin.assert:
+    that: podman_wireguard_graph_root.stdout.startswith(podman_wireguard_storage ~ '/')
+    fail_msg: "Podman keeps its data in {{ podman_wireguard_graph_root.stdout }}, not under {{ podman_wireguard_storage }}"
+  when: not ansible_check_mode
+
+- name: Read the loaded firewall rules
+  ansible.builtin.command:
+    cmd: nft list table inet podman_wireguard
+  register: podman_wireguard_rules
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Check that the rules are loaded
+  ansible.builtin.assert:
+    that: "'chain forward' in podman_wireguard_rules.stdout"
+    fail_msg: The firewall rules are not loaded
+  when: not ansible_check_mode
+
+- name: Check that a published port is reachable over WireGuard only
+  tags: [never, verify]
+  block:
+    - name: Start a test container on the tunnel address
+      ansible.builtin.command:
+        argv:
+          - podman
+          - run
+          - --rm
+          - --detach
+          - --name=podman-wireguard-test
+          - --publish={{ podman_wireguard_address }}:{{ podman_wireguard_test_port }}:8080
+          - --user=65534:65534
+          - --read-only
+          - --cap-drop=ALL
+          - --security-opt=no-new-privileges
+          - "{{ podman_wireguard_test_image }}"
+          - --port=8080
+      changed_when: true
+
+    - name: Reach it over the tunnel from this machine
+      ansible.builtin.uri:
+        url: "http://{{ podman_wireguard_address }}:{{ podman_wireguard_test_port }}/"
+      delegate_to: localhost
+      become: false
+      register: podman_wireguard_tunnel_result
+      until: podman_wireguard_tunnel_result.status == 200
+      retries: 5
+      delay: 2
+
+    - name: Try the LAN address of this host
+      ansible.builtin.uri:
+        url: "http://{{ ansible_facts['default_ipv4']['address'] }}:{{ podman_wireguard_test_port }}/"
+        timeout: 3
+      register: podman_wireguard_lan_result
+      failed_when: false
+
+    - name: Check that the LAN address does not answer
+      ansible.builtin.assert:
+        that: podman_wireguard_lan_result.status == -1
+        fail_msg: The test container answers on the LAN address
+
+  always:
+    - name: Remove the test container
+      ansible.builtin.command:
+        cmd: podman rm --force podman-wireguard-test
+      changed_when: false
+      failed_when: false

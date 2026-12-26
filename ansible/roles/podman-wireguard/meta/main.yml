@@ -1,0 +1,16 @@
+---
+dependencies:
+  # Rootful Podman on a small host: without the socket for the podman group, the forwarding settings of polyxo and its network,
+  # and without recommended packages.
+  - role: podman
+    vars:
+      podman_packages:
+        - podman
+        - netavark
+        - aardvark-dns
+        - crun
+        - catatonit
+      podman_install_recommends: false
+      podman_socket: false
+      podman_forwarding: false
+      podman_network_create: false

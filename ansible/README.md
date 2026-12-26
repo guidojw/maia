@@ -18,7 +18,7 @@ ansible-galaxy install -r collections/requirements.txt
 
 # Run playbook
 
-The machines have their own playbooks, `site.yml` sets up the `maia` VM (network, K3s, the optional NVIDIA GPU and the cluster settings). The Proxmox host `pleiades` has its own, see [Proxmox GPU passthrough](#proxmox-gpu-passthrough-optional) and [HBA temperature](#hba-temperature). The Raspberry Pi `hyades` has `hyades.yml`, see [Proxmox on a Raspberry Pi](#proxmox-on-a-raspberry-pi-pxvirt). The backup VM `ambrosia` on it has `ambrosia.yml`, see [Proxmox Backup Server](#proxmox-backup-server-ambrosia). The Podman host `polyxo` has `polyxo.yml`, see [Podman host](#podman-host-polyxo).
+The machines have their own playbooks, `site.yml` sets up the `maia` VM (network, K3s, the optional NVIDIA GPU and the cluster settings). The Proxmox host `pleiades` has its own, see [Proxmox GPU passthrough](#proxmox-gpu-passthrough-optional) and [HBA temperature](#hba-temperature). The Raspberry Pi `hyades` has `hyades.yml`, see [Proxmox on a Raspberry Pi](#proxmox-on-a-raspberry-pi-pxvirt). The backup VM `ambrosia` on it has `ambrosia.yml`, see [Proxmox Backup Server](#proxmox-backup-server-ambrosia). The Podman host `polyxo` has `polyxo.yml`, see [Podman host](#podman-host-polyxo). The offsite Raspberry Pi `zeus` has `zeus.yml`, see [Podman on a Raspberry Pi (zeus)](#podman-on-a-raspberry-pi-zeus).
 
 Run the playbook with:
 
@@ -154,6 +154,118 @@ Copy the variables of `inventory/sample/group_vars/ambrosia/main.yml` to `invent
 
 Run it with `ansible-playbook -K ambrosia.yml`. The role adds the Lierfang repository, sets postfix, which the server depends on, to local mail only, installs `proxmox-backup-server`, then creates the datastore and the admin users. It is safe to run again. Then open `https://<address>:8007` and log in with the realm `Linux PAM`. Add the server as storage on a Proxmox host with Datacenter, Storage, Add, Proxmox Backup Server, using the fingerprint of the server certificate, which the web UI of the server shows.
 
+# Podman on a Raspberry Pi (zeus)
+
+`zeus.yml` sets up `zeus`, an offsite Raspberry Pi with Raspberry Pi OS that is connected to the router through WireGuard. It runs rootful Podman, and the ports of its containers can only be reached over the tunnel, not from the offsite LAN.
+
+Add the host to `inventory/my_cluster/hosts.ini`, with the address over which Ansible reaches it, and set the variables of the sample `inventory/sample/group_vars/zeus/wireguard.yml` in `inventory/my_cluster/group_vars/zeus/wireguard.yml`:
+
+```ini
+[zeus]
+<zeus>
+```
+
+Run all plays with `ansible-playbook -K zeus.yml`, or one of them with its tag. Add `--check --diff` first to see what would change:
+
+- `wireguard`: the `wireguard` role, the tunnel, see [WireGuard](#wireguard).
+- `podman`: the `podman` role and the `podman-wireguard` role, Podman and the firewall.
+- `pbs`: the `pbs-podman` role, Proxmox Backup Server in a container, see [Proxmox Backup Server in Podman](#proxmox-backup-server-in-podman).
+- `rclone`: the `rclone-podman` role, an SFTP server that clients back up to, see [rclone SFTP server](#rclone-sftp-server).
+- `reresolve`: the `wireguard-reresolve` role, a timer that makes WireGuard resolve the endpoint name again.
+- `verify`: only runs when asked for, with `ansible-playbook -K zeus.yml --tags verify`. It starts a test container (`podman_wireguard_test_image`, port `podman_wireguard_test_port`) on the tunnel address, fetches it from the machine that runs Ansible, which has to reach the tunnel, tries the LAN address of zeus, and removes the container. The LAN check only means something when the machine that runs Ansible is on the offsite LAN, from anywhere else the address is unreachable anyway. Test it from a host on that LAN as well.
+
+## WireGuard
+
+The `wireguard` role installs `wireguard-tools`, writes `/etc/wireguard/<wireguard_interface>.conf` (`wg0`, mode `0600`) and enables `wg-quick@wg0`. Set `wireguard_address` (with the prefix length), `wireguard_private_key` and `wireguard_peers`, see the sample. Keep the private key and the preshared keys in a vault. The task that writes the file does not log or diff, as that would print the keys. A change of the peers is applied with `wg syncconf`, which does not interrupt the tunnel. A changed address needs `systemctl restart wg-quick@wg0`, which does. `wireguard_dns` needs `resolvconf` (the package `openresolv`), which the role does not install, so it is empty by default. The service of Debian already sets `WG_ENDPOINT_RESOLUTION_RETRIES=infinity`, so `wg-quick` keeps trying to resolve the endpoint name at boot until the network is up.
+
+The role replaces an existing configuration, so copy its keys and peers into the variables first. Compare the result with the old file (`sudo cat /etc/wireguard/wg0.conf` before the first run), as options that the role does not know, such as `PostUp`, are dropped.
+
+## Podman and the firewall
+
+The `podman-wireguard` role:
+
+- **Podman:** uses the [`podman` role](#podman) of polyxo for the installation (`podman`, `netavark`, `aardvark-dns`, `crun` and `catatonit`, without recommended packages) as a dependency, without its socket, forwarding and network, which polyxo needs and zeus does not. Those are the variables `podman_packages`, `podman_install_recommends`, `podman_socket`, `podman_forwarding` and `podman_network_create` of that role. The role itself installs `nftables`.
+- **Storage:** checks that `podman_wireguard_storage` (`/var/lib/containers`) is a mount of its own, and that Podman keeps its data there, so the images do not fill the SD card. `podman-restart.service` waits for that mount.
+- **Firewall:** the tunnel address is `wireguard_address` without its prefix length (`podman_wireguard_address`), the interface is `wireguard_interface`. `/etc/podman-wireguard.nft` is loaded at boot by `podman-wireguard-firewall.service`, in its own table `podman_wireguard`. It drops traffic that arrives on another interface than the tunnel, loopback or a Podman network and is addressed to the tunnel address (the kernel would otherwise accept it on `eth0`). It also drops new forwarded connections, except from a container to anywhere and from the tunnel to a container, so zeus does not route between the LAN and the tunnel. Podman enables IP forwarding, which is why the second rule is needed.
+- **Restart at boot:** enables `podman-restart.service`, which starts the containers with `restart: always`, after the firewall.
+- **Memory cgroup:** the Raspberry Pi kernel has the memory controller, but the firmware turns it off, and memory limits of containers need it. The image and the adoption of the running system add `cgroup_enable=memory cgroup_memory=1` to `cmdline.txt` (`zeus_image_cmdline_args`, set it to an empty list to leave it off), which counts after a reboot. This role does not touch `cmdline.txt`, and the PBS and rclone roles stop when a memory limit is set and the controller is off.
+
+Publish a port on the tunnel address, never on all addresses. Rootful Podman does that with nft rules, so only traffic to that address matches:
+
+```sh
+sudo podman run --detach --restart=always --publish <address of wg0>:8080:80 <image>
+```
+
+or in a compose file: `ports: ["<address of wg0>:8080:80"]`. A port published without an address is open on the LAN of zeus, the firewall only protects the tunnel address. Put big data, such as a datastore or a cache, on `/mnt/hdd1` with a bind mount.
+
+## Proxmox Backup Server in Podman
+
+The `pbs-podman` role runs the server of the [`pbs` role](#proxmox-backup-server-ambrosia) in a container. Lierfang only publishes `.deb` packages, so the role builds an image on zeus (`localhost/pbs:<pbs_podman_version>`, about 420 MB): Debian trixie with systemd, which runs `proxmox-backup` and `proxmox-backup-proxy` as in a VM, and the packages of the same repository and version (`pbs_podman_version`, default `4.0.6-2`). `postfix`, which the server depends on, `getty` and the binfmt mount are masked. The image is rebuilt when the Containerfile, the key or the version changes, which restarts the container.
+
+A Quadlet unit, `/etc/containers/systemd/pbs.container`, runs it as `pbs.service` after the firewall of the `podman-wireguard` role, with the web interface and API on `<tunnel address>:8007` only (`pbs_podman_address`, default the address of `wireguard_address`). The data is under `pbs_podman_data` (`/mnt/hdd1/pbs`, which has to be on a volume of its own): `etc` (configuration and keys), `lib` (state), `log` and `datastore`. Back up `etc`, as it holds the keys. `pbs_podman_datastore_name` creates a datastore in `datastore`, and `pbs_podman_admin_user` with `pbs_podman_admin_password` creates a user of the realm `pbs` (for example `guido@pbs`) with the Admin role. There is no Linux user to log in with, as in the VM. The password is passed on the command line of `podman exec` once, when the user is created. Creating the datastore takes minutes on a hard disk, as the server creates 65536 directories, and the role waits for it. Open `https://<tunnel address>:8007` and add the server on another Proxmox host with its fingerprint.
+
+`pbs_podman_memory` and `pbs_podman_cpus` limit the container. A memory limit needs the memory cgroup, see `zeus_image_cmdline_args`. Without a limit, garbage collection and verification can take most of the 1 GB of RAM of a Raspberry Pi 3 and swap on its SD card. The server was not made for that, so keep its datastore small and test a restore. As for the PXVIRT client, back up a throwaway VM twice and restore it before relying on it, see [Proxmox Backup Server (ambrosia)](#proxmox-backup-server-ambrosia).
+
+## rclone SFTP server
+
+The `rclone-podman` role runs `rclone serve sftp` (`rclone_podman_image`) as a Quadlet unit, `rclone.service`, on `<tunnel address>:2022` only (`rclone_podman_address` and `rclone_podman_port`). Clients on the LAN, which reach the tunnel through the router, back up to it with any SFTP client, such as an rclone remote of type `sftp`:
+
+```sh
+rclone sync <source> :sftp:/<path> --sftp-host <tunnel address> --sftp-port 2022 --sftp-user backup --sftp-key-file <private key> --sftp-known-hosts-file <file>
+```
+
+Put the public keys of the clients in `rclone_podman_authorized_keys` (the sample has the variable), any user name works with one. There is no password login. The files are in `rclone_podman_data/files` (`/mnt/hdd1/rclone`, on a volume of its own) and the host keys in `rclone_podman_data/cache`, so they survive a restart, pin them on the clients. The container runs as `nobody`, with a read-only file system, no capabilities and `no-new-privileges`. `rclone_podman_memory` and `rclone_podman_cpus` limit it, see the note on the memory cgroup above.
+
+Tested with Docker on emulated arm64 with the same options: the server starts, a key can upload a file and the host key stays the same after a restart. Not tested: Podman and the Quadlet unit.
+
+## Image of zeus and reinstall from offsite
+
+`zeus-image.yml` builds the image of zeus, with the settings it has now, and the script `zeus-reimage` installs it on the running Pi from a distance. The image is the official Raspberry Pi OS Lite (64-bit, trixie) image, `zeus_image_url` with its pinned `zeus_image_sha256` (2026-12-22, the one zeus runs), enriched in the same way as [Proxmox on a Raspberry Pi](#proxmox-on-a-raspberry-pi-pxvirt): the `zeus_image` role unpacks it, writes a cloud-init seed to its boot partition with the `rpi_cloud_init_seed` role and compresses it again. Nothing else in the image changes, the settings are applied by cloud-init at the first boot:
+
+- **Seed:** host name, time zone, keyboard layout `gb` (`rpi_seed_keyboard_layout`), the user with its SSH keys and password hash, SSH on with password login off (and `/etc/ssh/sshd_config.d/10-zeus.conf`, `zeus_image_write_files`), `wireguard-tools` (`zeus_image_packages`) and the file systems of the data disk in `/etc/fstab`, by label (`containers` on `/var/lib/containers` and `hdd1` on `/mnt/hdd1`, with `nofail`, `zeus_image_mounts`).
+- **`config.txt` and `cmdline.txt`:** `dtoverlay=disable-wifi` (`zeus_image_config_lines`), after checking that the last section is `[all]`, the memory cgroup arguments (`zeus_image_cmdline_args`) and the Wi-Fi country from the seed role.
+- **Not in the image:** the WireGuard tunnel, unless `zeus_image_wireguard: true` writes the configuration of the `wireguard` role to `/etc/wireguard/wg0.conf` (then `user-data` on the boot partition, and so the image, holds the private key, keep it secret); the Podman, firewall, PBS and rclone setup, which `zeus.yml` does after the boot; the partitions of the data disk, which the image assumes exist with those labels.
+
+Set the variables of the sample `inventory/sample/group_vars/zeus/image.yml` in `inventory/my_cluster/group_vars/zeus/`: `rpi_seed_user`, `rpi_seed_ssh_public_keys` and `rpi_seed_initial_password_hash`, with the hash made by `mkpasswd --method=sha-512` and kept in a vault. The seed role has new optional settings for this, `rpi_seed_initial_password_hash`, `rpi_seed_require_root_password`, `rpi_seed_pcie_gen3`, `rpi_seed_keyboard_layout`, `rpi_seed_config_lines`, `rpi_seed_packages`, `rpi_seed_mounts`, `rpi_seed_write_files` and `rpi_seed_runcmd`. The defaults keep the behaviour of `hyades-seed.yml`. Build the image on a Linux machine with `xz` (Windows needs WSL), with `ansible-playbook -K zeus-image.yml`. It needs root for the loop device and the mount of the boot partition of the image, and writes `zeus.img.xz`, `zeus.img.xz.sha256` and `zeus-reimage` to `zeus_image_dir` (`~/zeus-image`). The role tests the archive after writing it. To flash a Pi on the spot instead, write `zeus.img.xz` to the SD card with Raspberry Pi Imager or `xzcat | dd`. Without `zeus_image_wireguard` that Pi has no tunnel, so it can only be reached from its own LAN.
+
+### Install it from offsite
+
+This replaces the system on the SD card of a running zeus, which sits at another location and is reached through the tunnel. It cannot overwrite the SD card while it runs from it, so `zeus-reimage` first writes the new system to a temporary partition at the end of the data disk (the staging system), boots that, and then writes the SD card from it. The SSH host keys, `/etc/wireguard` and `/etc/machine-id` of the running system are copied at each step, so the Pi stays the same machine and comes back on the tunnel by itself. It needs `STAGE_SIZE` (`8GiB`) of unallocated space at the end of the data disk and the room for the image (about 3 GiB) on the data disk. Check this with `lsblk` and `sudo sfdisk --list-free /dev/sda`. The data disk keeps its data, the script only adds and later removes a partition at its end.
+
+1. **Copy:** from the machine with the image, over the tunnel:
+   ```sh
+   ssh <zeus> 'sudo install -d -o <user> /mnt/hdd1/reimage'
+   scp ~/zeus-image/zeus.img.xz ~/zeus-image/zeus.img.xz.sha256 ~/zeus-image/zeus-reimage <zeus>:/mnt/hdd1/reimage/
+   ```
+2. **Stage:** `sudo /mnt/hdd1/reimage/zeus-reimage stage`. It checks the checksum, and that the image makes cloud-init wait for the mount of the boot partition (otherwise it stops), unpacks the image, adds the partition (label `zeus-stage`), writes the root file system to it, copies the identity and the boot files (to `/boot/firmware/zeus-stage`), and installs a guard in the staging system. It changes nothing about the boot yet. Check the output and `lsblk`.
+3. **Switch:** `sudo /mnt/hdd1/reimage/zeus-reimage switch`. It refuses a seed that has no `user` or that `cloud-init schema` rejects (the check is skipped with a warning when cloud-init is not installed on the running system). It keeps copies of `config.txt` and the seed files (`*.zeus-orig`), puts the new seed in the root of the boot partition, where cloud-init reads it, and appends `os_prefix=zeus-stage/` to `config.txt`. Then `sudo reboot`.
+4. **Check the staging system:** after about 5 to 10 minutes (the first boot installs `wireguard-tools` over the LAN of zeus), the tunnel is up and you can log in: `findmnt -no LABEL /` says `zeus-stage` and `cloud-init status` says `done`. If there is no handshake within 20 minutes of the boot, the guard (`/usr/local/sbin/zeus-boot-guard`, only active on the staging system) restores the old `config.txt` and the old seed files and reboots into the old system, so you are back where you started. The reason is in the journal of the staging system (`journalctl -t zeus-boot-guard`, `/var/log/cloud-init.log`), which you can read by mounting the partition with the label `zeus-stage`.
+5. **Final:** `sudo /mnt/hdd1/reimage/zeus-reimage final`. It refuses to run when `cloud-init status` on the staging system is not `done` (`FORCE=yes` overrides), asks for `YES`, writes the boot and root partitions of the image to the SD card, grows the root file system, replaces the `PARTUUID`s with `UUID`s in `fstab` and `cmdline.txt` (`resize` is dropped, the file system is grown already) and copies the identity again. **This is the step without a fallback**: the SD card holds nothing bootable until it has finished, and a failed write means a trip to the site with another SD card. Do not interrupt it. Then `sudo reboot`.
+6. **Check the new system:** `findmnt -no SOURCE /` is `/dev/mmcblk0p2`, `cloud-init status` says `done`, and `zeus.yml` runs again.
+7. **Clean up:** `sudo /mnt/hdd1/reimage/zeus-reimage cleanup` wipes and deletes the staging partition, as it holds copies of the host keys and the tunnel configuration, and removes `/mnt/hdd1/reimage`. The old system may remain in unused blocks of the SD card. To remove it, fill the free space and delete the file: `sudo dd if=/dev/zero of=/zero.fill bs=4M; sudo rm /zero.fill; sudo fstrim -av`, and the same for `/boot/firmware/zero.fill`.
+8. **Run `ansible-playbook -K zeus.yml`** to put Podman, the firewall and the rest back.
+
+If step 3 to 5 stalls, the old system is still on the SD card until `final` starts. To go back by hand, remove the `os_prefix` line from `config.txt` on the SD card, or put `config.txt.zeus-orig` back.
+
+### Which step for which change
+
+cloud-init applies the seed once per instance, the `instance_id` in `meta-data` (`rpios-image` in the image), and not again at the next boots.
+
+- **A change to the running zeus** (a package, a setting, a role) goes in `zeus.yml`, with the roles that exist, and is run on the system itself. Changing the seed does not change the running system.
+- **A change that a new system must have** goes in the seed (`zeus_image_*` and `rpi_seed_*` variables), the image is built again and installed with the steps above. That replaces the whole system on the SD card, it is for a new OS release, a broken SD card or a rebuild, not for routine changes.
+- **Both**, for the baseline that only the seed sets now (the SSH drop-in, the file systems in `fstab`, `disable-wifi`, host name and keyboard): change the variables for the next image build, and apply the change to the running system by hand. There is no Ansible role for this baseline yet, so the two can differ without anyone noticing. A role that sets the same variables on a running system would fix that.
+
+### Keeping cloud-init working through the switch
+
+- The staging system is a fresh copy of the image root, with cloud-init on and no state, so it applies the seed whatever the running system does, and it reads the seed from the boot partition of the SD card, which `switch` overwrites. The old files are kept as `*.zeus-orig`, and the guard puts them back.
+- `os_prefix` only moves what the firmware loads (kernel, device tree, `cmdline.txt`). cloud-init reads `/boot/firmware` after the OS has mounted it, which `fstab` of the staging system does by `UUID` (`stage` sets it to the SD card, as the image has a `PARTUUID` that is not that of the card).
+- The mount ordering is in the image: `41-rpi-firmware-mount.conf` gives `cloud-init-main.service` `RequiresMountsFor=/boot/firmware`, see above. Check it on the system that you built from with `systemctl show cloud-init-main.service -p RequiresMountsFor`, it has to list `/boot/firmware`. A newer image release could change this, so look again when `zeus_image_url` changes.
+- After the staging boot, `cloud-init status --long` has to say `done` before `final`. If it does not, the new system on the SD card would configure itself in the same way, so stop and read `/var/log/cloud-init.log`.
+
+## Re-resolve the endpoint
+
+`wg-quick` resolves the endpoint name once, when the tunnel comes up. The `wireguard-reresolve` role installs `wg-reresolve.timer`, which runs every `wireguard_reresolve_interval` (`30s`). When the latest handshake of `wireguard_reresolve_interface` (`wg0`) is older than 135 seconds, it resolves the endpoint name of each peer again and sets it with `wg set`, which does not interrupt the tunnel. Run `DRY=1 /usr/local/sbin/wg-reresolve` to see what it would do.
+
 # Podman host (polyxo)
 
 `polyxo.yml` sets up `polyxo`, a Debian host that runs rootful Podman. It runs its own Traefik, shares a floating address with maia ([Floating address](#floating-address-keepalived)), and maia's Traefik reads the routes of its containers through a tunnel, see [Routes from maia to polyxo](#routes-from-maia-to-polyxo-traefik-kop) and the [Traefik README](../traefik/README.md#podman-provider).
@@ -180,11 +292,11 @@ Run all plays with `ansible-playbook -K polyxo.yml`, or one of them with its tag
 
 ## Podman
 
-The `podman` role installs `podman`, `podman-compose` and `socat`, and runs everything as root. A rootful network is a real host interface, so the containers get addresses that other hosts can route to. A rootless one lives in a user namespace and cannot be reached from outside the host. The role:
+The `podman` role installs `podman`, `podman-compose` and `socat` (`podman_packages`), and runs everything as root. A rootful network is a real host interface, so the containers get addresses that other hosts can route to. A rootless one lives in a user namespace and cannot be reached from outside the host. The role:
 
-- **Socket:** enables the root `podman.socket`. A `podman` group, with the SSH user as a member, owns the socket through a drop-in (`SocketGroup=podman`), so a member of the group can open it. The package creates `/run/podman` as `0700` at every boot, so the role overrides that with `/etc/tmpfiles.d/podman.conf` (`0750`, group `podman`).
-- **Network:** creates the dual-stack bridge `podman1` (`podman_network_ipv4_subnet`, `podman_network_ipv6_subnet`).
-- **Forwarding:** enables IPv4 and IPv6 forwarding in `/etc/sysctl.d/90-podman-forwarding.conf`. IPv6 forwarding stops the kernel from accepting router advertisements, so `accept_ra` is set to `2` on `eth0`.
+- **Socket:** (`podman_socket`) enables the root `podman.socket`. A `podman` group, with the SSH user as a member, owns the socket through a drop-in (`SocketGroup=podman`), so a member of the group can open it. The package creates `/run/podman` as `0700` at every boot, so the role overrides that with `/etc/tmpfiles.d/podman.conf` (`0750`, group `podman`).
+- **Network:** (`podman_network_create`) creates the dual-stack bridge `podman1` (`podman_network_ipv4_subnet`, `podman_network_ipv6_subnet`).
+- **Forwarding:** (`podman_forwarding`) enables IPv4 and IPv6 forwarding in `/etc/sysctl.d/90-podman-forwarding.conf`. IPv6 forwarding stops the kernel from accepting router advertisements, so `accept_ra` is set to `2` on `eth0`.
 - **Restart at boot:** enables `podman-restart.service`, which starts the containers with `restart: always`. The compose files use that policy, `unless-stopped` is not started at boot by that service.
 
 The socket is root-equivalent: whoever can use it can start a privileged container. Only the `podman` group and the containers that mount it (`traefik-podman` and `traefik-kop`) can reach it.

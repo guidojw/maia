@@ -1,0 +1,5 @@
+---
+- name: Reload the Podman WireGuard firewall
+  ansible.builtin.systemd:
+    name: podman-wireguard-firewall.service
+    state: reloaded

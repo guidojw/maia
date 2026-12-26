@@ -1,0 +1,33 @@
+[Unit]
+Description=rclone SFTP server
+# The published port must not be open on the LAN, the firewall rules keep it on the tunnel.
+Requires=podman-wireguard-firewall.service
+After=podman-wireguard-firewall.service
+RequiresMountsFor={{ rclone_podman_data }}
+
+[Container]
+Image={{ rclone_podman_image }}
+ContainerName=rclone
+User=65534:65534
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+PublishPort={{ rclone_podman_address }}:{{ rclone_podman_port }}:2022
+Volume={{ rclone_podman_data }}/files:/data
+Volume={{ rclone_podman_data }}/cache:/cache
+Volume={{ rclone_podman_data }}/authorized_keys:/authorized_keys:ro
+# The cache directory also holds the SSH host key, so it stays the same after a restart.
+Environment=RCLONE_CACHE_DIR=/cache
+Exec=serve sftp /data --addr :2022 --authorized-keys /authorized_keys
+{% if rclone_podman_memory | length > 0 %}
+PodmanArgs=--memory={{ rclone_podman_memory }}
+{% endif %}
+{% if rclone_podman_cpus | string | length > 0 %}
+PodmanArgs=--cpus={{ rclone_podman_cpus }}
+{% endif %}
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

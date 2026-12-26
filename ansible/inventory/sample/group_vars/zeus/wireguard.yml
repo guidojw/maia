@@ -1,0 +1,15 @@
+# Address of zeus on the tunnel with its prefix length, required.
+wireguard_address: ""
+# Private key of zeus, required. Keep it in a vault.
+wireguard_private_key: ""
+# The peers, with a public_key, allowed_ips and optionally a preshared_key (keep it in a vault), endpoint and
+# persistent_keepalive each, for example:
+# wireguard_peers:
+#   - public_key: <public key of the router>
+#     preshared_key: <preshared key>
+#     endpoint: <name of the router>:51820
+#     allowed_ips:
+#       - 192.168.200.0/24
+#       - 192.168.1.0/24
+#     persistent_keepalive: 25
+wireguard_peers: []
