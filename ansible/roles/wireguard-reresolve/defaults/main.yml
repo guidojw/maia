@@ -1,0 +1,5 @@
+---
+# Name of the WireGuard interface, which has /etc/wireguard/<name>.conf.
+wireguard_reresolve_interface: wg0
+# How often to check the handshake. The endpoint is only set again when the last handshake is older than 135 seconds.
+wireguard_reresolve_interval: 30s

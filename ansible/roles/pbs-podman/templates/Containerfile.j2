@@ -1,0 +1,21 @@
+FROM docker.io/library/debian:{{ ansible_facts['distribution_release'] }}-slim
+ARG PBS_VERSION
+COPY lierfang.gpg /etc/apt/keyrings/lierfang.gpg
+# The policy keeps the packages from starting their services while the image is built.
+RUN set -eux; \
+    printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; \
+    chmod +x /usr/sbin/policy-rc.d; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends ca-certificates; \
+    echo 'deb [arch=arm64 signed-by=/etc/apt/keyrings/lierfang.gpg] https://mirrors.lierfang.com/pxcloud/pbs {{ ansible_facts['distribution_release'] }} main' > /etc/apt/sources.list.d/pbs.list; \
+    echo 'postfix postfix/main_mailer_type select Local only' | debconf-set-selections; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends systemd systemd-sysv "proxmox-backup-server=${PBS_VERSION}"; \
+    rm /usr/sbin/policy-rc.d; \
+    rm -rf /var/lib/apt/lists/*; \
+    for unit in postfix.service console-getty.service getty@.service getty.target proc-sys-fs-binfmt_misc.automount; do \
+        ln -sf /dev/null "/etc/systemd/system/${unit}"; \
+    done
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

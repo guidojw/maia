@@ -1,0 +1,35 @@
+---
+- name: Set up the WireGuard tunnel
+  hosts: zeus
+  become: true
+  tags: wireguard
+  roles:
+    - role: wireguard
+
+- name: Resolve the WireGuard endpoint names again when the tunnel is stale
+  hosts: zeus
+  become: true
+  tags: reresolve
+  roles:
+    - role: wireguard-reresolve
+
+- name: Set up Podman with ports on the WireGuard tunnel only
+  hosts: zeus
+  become: true
+  tags: podman
+  roles:
+    - role: podman-wireguard
+
+- name: Run Proxmox Backup Server in Podman
+  hosts: zeus
+  become: true
+  tags: pbs
+  roles:
+    - role: pbs-podman
+
+- name: Run the rclone SFTP server in Podman
+  hosts: zeus
+  become: true
+  tags: rclone
+  roles:
+    - role: rclone-podman

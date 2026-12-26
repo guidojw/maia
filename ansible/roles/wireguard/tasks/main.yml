@@ -1,0 +1,43 @@
+---
+- name: Check the required variables
+  ansible.builtin.assert:
+    that:
+      - wireguard_address | length > 0
+      - wireguard_private_key | length > 0
+      - wireguard_peers | length > 0
+      - wireguard_peers | selectattr('public_key', 'defined') | list | length == wireguard_peers | length
+      - wireguard_peers | selectattr('allowed_ips', 'defined') | list | length == wireguard_peers | length
+    fail_msg: wireguard_address, wireguard_private_key and wireguard_peers, with a public_key and allowed_ips each, are required
+  no_log: true
+
+- name: Install WireGuard
+  ansible.builtin.apt:
+    name:
+      - wireguard-tools
+      - iproute2
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the configuration directory
+  ansible.builtin.file:
+    path: /etc/wireguard
+    state: directory
+    mode: '0700'
+
+# The diff would print the keys.
+- name: Deploy the configuration
+  ansible.builtin.template:
+    src: wg.conf.j2
+    dest: "/etc/wireguard/{{ wireguard_interface }}.conf"
+    mode: '0600'
+  diff: false
+  no_log: true
+  notify: Reload WireGuard
+
+- name: Enable and start the tunnel
+  ansible.builtin.systemd:
+    name: "wg-quick@{{ wireguard_interface }}.service"
+    enabled: true
+    state: started

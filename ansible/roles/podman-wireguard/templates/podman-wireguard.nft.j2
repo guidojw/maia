@@ -1,0 +1,19 @@
+table inet podman_wireguard
+delete table inet podman_wireguard
+
+table inet podman_wireguard {
+  # Nothing but the tunnel and the containers may address this host by its tunnel address.
+  chain prerouting {
+    type filter hook prerouting priority raw; policy accept;
+    ip daddr {{ podman_wireguard_address }} iifname != { "{{ podman_wireguard_interface }}", "lo" } iifname != "podman*" drop
+  }
+
+  # New connections are forwarded from the containers, and from the tunnel to the containers, and nowhere else. That also
+  # stops this host from routing between its LAN and the tunnel, which enabled IP forwarding would allow.
+  chain forward {
+    type filter hook forward priority -10; policy accept;
+    ct state new iifname "podman*" accept
+    ct state new iifname "{{ podman_wireguard_interface }}" oifname "podman*" accept
+    ct state new drop
+  }
+}

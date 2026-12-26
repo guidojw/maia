@@ -15,13 +15,35 @@ rpi_seed_hostname: ""
 rpi_seed_user: ""
 rpi_seed_ssh_public_keys: []
 
-# Temporary password of the user. Sudo asks for it, so it is required. It stays in the seed on the boot partition, and cloud-init
-# keeps a copy on the disk, so change it with `passwd` after the first login.
+# Temporary password of the user. Sudo asks for it, so it is required, as plain text here or as a hash in
+# rpi_seed_initial_password_hash (made with `mkpasswd --method=sha-512`, which takes precedence). It stays in the seed on the boot
+# partition, and cloud-init keeps a copy on the disk, so change a plain text password with `passwd` after the first login.
 rpi_seed_initial_password: ""
+rpi_seed_initial_password_hash: ""
 
 # Temporary password of root, handled like the one of the user, change it with `passwd` after the first login. It is the login of
-# the Proxmox web UI, so it is required.
+# the Proxmox web UI, so it is required, unless rpi_seed_require_root_password is false, then an empty one leaves root alone.
 rpi_seed_root_initial_password: ""
+rpi_seed_require_root_password: true
+
+# Keyboard layout.
+rpi_seed_keyboard_layout: us
+
+# Run the PCIe connector at Gen 3 in config.txt, for an NVMe drive on a Raspberry Pi 5.
+rpi_seed_pcie_gen3: true
+
+# Lines added to the last [all] section of config.txt.
+rpi_seed_config_lines: []
+
+# Arguments added to the kernel command line in cmdline.txt, for example cgroup_enable=memory.
+rpi_seed_cmdline_args: []
+
+# Packages to install at the first boot, cloud-init mounts entries for /etc/fstab (each a list of the fields), files to write
+# (cloud-init write_files entries, the motd is added to them) and commands to run, as in cloud-config.
+rpi_seed_packages: []
+rpi_seed_mounts: []
+rpi_seed_write_files: []
+rpi_seed_runcmd: []
 
 # Text of /etc/motd, left alone when empty.
 rpi_seed_motd: ""

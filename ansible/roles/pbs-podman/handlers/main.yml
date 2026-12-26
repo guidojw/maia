@@ -1,0 +1,6 @@
+---
+- name: Restart Proxmox Backup Server
+  ansible.builtin.systemd:
+    name: pbs.service
+    state: restarted
+    daemon_reload: true

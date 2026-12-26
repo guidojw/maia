@@ -1,0 +1,7 @@
+---
+- name: Build the image of zeus
+  hosts: zeus
+  connection: local
+  gather_facts: false
+  roles:
+    - role: zeus_image

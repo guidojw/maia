@@ -1,0 +1,15 @@
+---
+# Image of rclone.
+rclone_podman_image: docker.io/rclone/rclone:1.76.1
+# Address to publish the SFTP server on, required. The default is wireguard_address of the wireguard role without its prefix
+# length, the tunnel address.
+rclone_podman_address: "{{ wireguard_address | default('') | split('/') | first }}"
+rclone_podman_port: 2022
+# Directory on a volume of its own that holds the files that clients write.
+rclone_podman_data: /mnt/hdd1/rclone
+# Public keys of the clients, required, one line each as in an authorized_keys file. Any user name is accepted with a key.
+rclone_podman_authorized_keys: []
+# Memory and CPU limits of the container, for example 256m and 1. Empty is no limit. A memory limit needs the memory cgroup,
+# see zeus_image_cmdline_args, the roles stop when it is off.
+rclone_podman_memory: ""
+rclone_podman_cpus: ""

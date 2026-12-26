@@ -1,0 +1,11 @@
+---
+# Address of this host on the WireGuard tunnel, the address of its wg0. Published ports are bound to it, and traffic to it is
+# only accepted from the tunnel. The default is wireguard_address of the wireguard role, without its prefix length.
+podman_wireguard_address: "{{ wireguard_address | default('') | split('/') | first }}"
+# Name of the WireGuard interface.
+podman_wireguard_interface: "{{ wireguard_interface | default('wg0') }}"
+# Mount point of the volume that holds the images, containers and volumes of Podman. It has to be a mount of its own.
+podman_wireguard_storage: /var/lib/containers
+# Image and port of the test container of the tag verify.
+podman_wireguard_test_image: docker.io/traefik/whoami:v1.12.0
+podman_wireguard_test_port: 8081

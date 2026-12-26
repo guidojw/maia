@@ -1,0 +1,19 @@
+---
+# Name of the WireGuard interface.
+wireguard_interface: wg0
+# Address of this host on the tunnel with its prefix length, required.
+wireguard_address: ""
+# Private key of this host, required. Keep it in a vault.
+wireguard_private_key: ""
+# DNS servers to set while the tunnel is up. wg-quick needs resolvconf (the package openresolv) for that, which is not installed.
+wireguard_dns: []
+# MTU of the interface, empty is the default of wg-quick.
+wireguard_mtu: ""
+# The peers, each with:
+#   public_key:           required
+#   preshared_key:        optional, keep it in a vault
+#   endpoint:             optional, host name or address with the port, a name is resolved when the tunnel comes up, see the
+#                         wireguard-reresolve role
+#   allowed_ips:          required, a list of networks
+#   persistent_keepalive: optional, seconds, needed to reach a host behind NAT
+wireguard_peers: []

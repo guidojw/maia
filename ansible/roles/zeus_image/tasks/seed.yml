@@ -1,0 +1,19 @@
+---
+# Writes the seed and the boot settings to the boot partition in zeus_image_seed_dir, of the image that is built or of a running Pi.
+- name: Write the cloud-init seed and the boot settings
+  ansible.builtin.include_role:
+    name: rpi_cloud_init_seed
+    apply:
+      become: true
+  no_log: "{{ zeus_image_wireguard }}"
+  vars:
+    rpi_seed_dir: "{{ zeus_image_seed_dir }}"
+    rpi_seed_pcie_gen3: false
+    rpi_seed_require_root_password: false
+    rpi_seed_config_lines: "{{ zeus_image_config_lines }}"
+    rpi_seed_cmdline_args: "{{ zeus_image_cmdline_args }}"
+    rpi_seed_packages: "{{ zeus_image_packages }}"
+    rpi_seed_mounts: "{{ zeus_image_mounts }}"
+    rpi_seed_write_files: "{{ zeus_image_write_files + zeus_image_wireguard_files }}"
+    rpi_seed_runcmd:
+      - [sh, -c, "if [ -f /etc/wireguard/wg0.conf ]; then systemctl enable --now wg-quick@wg0; fi"]

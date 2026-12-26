@@ -1,0 +1,25 @@
+#!/bin/sh
+# Looks the endpoint of every WireGuard peer up again from the host name in the config when the last handshake is
+# older than 135 seconds (or there was none). WireGuard itself resolves a name only once, when the tunnel starts.
+# Run as root, by the timer wg-reresolve.timer. DRY=1 only prints what would be done.
+set -eu
+
+IFACE=${1:-wg0}
+now=$(date +%s)
+
+wg-quick strip "$IFACE" | awk '/^\[Peer\]/{k=""} /^PublicKey/{k=$3} /^Endpoint/{print k, $3}' | while read -r key endpoint; do
+  [ -n "$key" ] || continue
+  ts=$(wg show "$IFACE" latest-handshakes | awk -v k="$key" '$1==k{print $2}')
+  if [ -n "${ts:-}" ] && [ "$ts" -gt 0 ] && [ $(( now - ts )) -lt 135 ]; then
+    continue
+  fi
+  if [ "${DRY:-0}" = 1 ]; then
+    echo "would set endpoint of $key to $endpoint"
+    continue
+  fi
+  if wg set "$IFACE" peer "$key" endpoint "$endpoint"; then
+    logger -t wg-reresolve "no recent handshake, endpoint of $IFACE peer set again from $endpoint"
+  else
+    logger -t wg-reresolve "could not resolve $endpoint"
+  fi
+done

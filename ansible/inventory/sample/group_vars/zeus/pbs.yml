@@ -1,0 +1,6 @@
+# Name of the datastore of Proxmox Backup Server. Empty skips it, create it in the web interface.
+pbs_podman_datastore_name: ""
+# User with the Admin role, for example guido@pbs, and its password, which is only set when the user is created. Both empty
+# skips the user, then there is no login. Keep the password in a vault.
+pbs_podman_admin_user: ""
+pbs_podman_admin_password: ""

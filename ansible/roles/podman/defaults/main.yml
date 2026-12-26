@@ -1,4 +1,17 @@
 ---
+# Packages to install.
+podman_packages:
+  - podman
+  - podman-compose
+  - socat
+# Install the recommended packages as well.
+podman_install_recommends: true
+# Let the podman group use the root Podman socket, with the SSH user as a member.
+podman_socket: true
+# Enable IPv4 and IPv6 forwarding, for containers that other hosts route to.
+podman_forwarding: true
+# Create the dual-stack bridge podman_network_name.
+podman_network_create: true
 podman_network_name: podman1
 podman_network_ipv4_subnet: 10.89.0.0/16
 podman_network_ipv6_subnet: fd00:2::/64

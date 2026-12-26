@@ -1,0 +1,8 @@
+[Unit]
+Description=Resolve the WireGuard endpoint names again when the tunnel is stale
+After=wg-quick@{{ wireguard_reresolve_interface }}.service
+ConditionPathExists=/etc/wireguard/{{ wireguard_reresolve_interface }}.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wg-reresolve {{ wireguard_reresolve_interface }}

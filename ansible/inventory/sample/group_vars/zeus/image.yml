@@ -1,0 +1,9 @@
+# Settings of the cloud-init seed of the image, see the README. The seed is written with the rpi_cloud_init_seed role.
+rpi_seed_hostname: zeus
+rpi_seed_keyboard_layout: gb
+rpi_seed_user: ""
+rpi_seed_ssh_public_keys: []
+# Hash of the password of the user, sudo asks for it. Make it with `mkpasswd --method=sha-512`, and keep it in a vault.
+rpi_seed_initial_password_hash: ""
+# Put the WireGuard configuration of the wireguard role (wireguard.yml) in the image. The image then holds the private key.
+# zeus_image_wireguard: false

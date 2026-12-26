@@ -1,0 +1,26 @@
+---
+- name: Install the script that resolves the endpoint names again
+  ansible.builtin.copy:
+    src: wg-reresolve
+    dest: /usr/local/sbin/wg-reresolve
+    mode: '0755'
+
+- name: Deploy the service
+  ansible.builtin.template:
+    src: wg-reresolve.service.j2
+    dest: /etc/systemd/system/wg-reresolve.service
+    mode: '0644'
+
+- name: Deploy the timer
+  ansible.builtin.template:
+    src: wg-reresolve.timer.j2
+    dest: /etc/systemd/system/wg-reresolve.timer
+    mode: '0644'
+  notify: Restart the re-resolve timer
+
+- name: Enable and start the timer
+  ansible.builtin.systemd:
+    name: wg-reresolve.timer
+    enabled: true
+    state: started
+    daemon_reload: true

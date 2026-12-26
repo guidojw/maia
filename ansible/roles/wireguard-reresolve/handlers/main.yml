@@ -1,0 +1,6 @@
+---
+- name: Restart the re-resolve timer
+  ansible.builtin.systemd:
+    name: wg-reresolve.timer
+    state: restarted
+    daemon_reload: true

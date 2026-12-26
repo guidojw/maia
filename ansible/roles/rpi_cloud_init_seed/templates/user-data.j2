@@ -2,11 +2,15 @@
 timezone: {{ rpi_seed_timezone }}
 hostname: {{ rpi_seed_hostname }}
 keyboard:
-  layout: us
+  layout: {{ rpi_seed_keyboard_layout }}
 user:
   name: {{ rpi_seed_user }}
   lock_passwd: false
+{% if rpi_seed_initial_password_hash | length > 0 %}
+  passwd: {{ rpi_seed_initial_password_hash | to_json }}
+{% else %}
   plain_text_passwd: {{ rpi_seed_initial_password | to_json }}
+{% endif %}
   sudo: ALL=(ALL) ALL
   ssh_authorized_keys:
 {% for key in rpi_seed_ssh_public_keys %}
@@ -14,15 +18,25 @@ user:
 {% endfor %}
 enable_ssh: true
 ssh_pwauth: false
+{% if rpi_seed_root_initial_password | length > 0 %}
 chpasswd:
   expire: false
   users:
     - name: root
       password: {{ rpi_seed_root_initial_password | to_json }}
       type: text
-{% if rpi_seed_motd | length > 0 %}
-write_files:
-  - path: /etc/motd
-    content: |
-{{ rpi_seed_motd | indent(6, true) }}
+{% endif %}
+{% if rpi_seed_packages | length > 0 %}
+package_update: true
+packages: {{ rpi_seed_packages | to_json }}
+{% endif %}
+{% if rpi_seed_mounts | length > 0 %}
+mounts: {{ rpi_seed_mounts | to_json }}
+{% endif %}
+{% set write_files = rpi_seed_write_files + ([{'path': '/etc/motd', 'content': (rpi_seed_motd | regex_replace('\n+$', '')) ~ '\n'}] if rpi_seed_motd | length > 0 else []) %}
+{% if write_files | length > 0 %}
+write_files: {{ write_files | to_json }}
+{% endif %}
+{% if rpi_seed_runcmd | length > 0 %}
+runcmd: {{ rpi_seed_runcmd | to_json }}
 {% endif %}
