@@ -7,7 +7,7 @@ spec:
   dnsNames:
   - "{{ .Values.seaweedfs.ingressHost }}"
   issuerRef:
-    name: letsencrypt-production
+    name: letsencrypt-cloudflare-production
     kind: ClusterIssuer
 ---
 apiVersion: cert-manager.io/v1
@@ -19,5 +19,5 @@ spec:
   dnsNames:
   - "{{ .Values.seaweedfs.s3IngressHost }}"
   issuerRef:
-    name: letsencrypt-production
+    name: letsencrypt-cloudflare-production
     kind: ClusterIssuer

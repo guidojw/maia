@@ -30,7 +30,7 @@ spec:
   dnsNames:
   - "{{ .host }}"
   issuerRef:
-    name: letsencrypt-production
+    name: letsencrypt-cloudflare-production
     kind: ClusterIssuer
 {{- end }}
 {{- end }}

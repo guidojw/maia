@@ -19,16 +19,17 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.whoami.rule=Host(`{{ whoami_host }}`)"
-      # Test app on plain HTTP, as maia's TLS option rejects names without a certificate.
-      - "traefik.http.routers.whoami.entrypoints=web"
+      - "traefik.http.routers.whoami.entrypoints=websecure"
+      - "traefik.http.routers.whoami.tls.certresolver=letsencrypt"
       - "traefik.docker.network=podman1"
       - "traefik.http.services.whoami.loadbalancer.server.port=8080"
       # The same route for maia's Traefik, which reads it from traefik-kop. This host's Traefik ignores these labels.
       - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.enable=true"
-      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.http.routers.whoami.rule=Host(`{{ whoami_host }}`)"
-      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.http.routers.whoami.entrypoints=web"
-      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.docker.network=podman1"
-      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.http.services.whoami.loadbalancer.server.port=8080"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.kop.bind.ip={{ ansible_default_ipv4.address }}"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.routers.whoami.rule=HostSNI(`{{ whoami_host }}`)"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.routers.whoami.entrypoints=websecure"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.routers.whoami.tls.passthrough=true"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.services.whoami.loadbalancer.server.port={{ traefik_https_port | default(443) }}"
 
 networks:
   podman1:

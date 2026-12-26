@@ -23,6 +23,11 @@ services:
       - "--api.dashboard=true"
       - "--ping=true"
       - "--entrypoints.web.address=:80"
+{% if traefik_acme_dns_provider | length > 0 %}
+      - "--entrypoints.web.http.redirections.entryPoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entryPoint.scheme=https"
+      - "--entrypoints.web.http.redirections.entryPoint.permanent=true"
+{% endif %}
       - "--entrypoints.websecure.address=:443"
 {% if traefik_forwarded_headers_trusted_ips | length > 0 %}
       - "--entrypoints.websecure.forwardedheaders.trustedips={{ traefik_forwarded_headers_trusted_ips | join(',') }}"
