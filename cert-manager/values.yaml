@@ -24,7 +24,7 @@ cert-manager:
       acme:
         server: https://acme-staging-v02.api.letsencrypt.org/directory
         privateKeySecretRef:
-          name: letsencrypt-cloudflare-issuer-account-key
+          name: letsencrypt-cloudflare-staging-account-key
         solvers:
         - dns01:
             cloudflare:
@@ -40,7 +40,7 @@ cert-manager:
       acme:
         server: https://acme-v02.api.letsencrypt.org/directory
         privateKeySecretRef:
-          name: letsencrypt-cloudflare-issuer-account-key
+          name: letsencrypt-cloudflare-production-account-key
         solvers:
         - dns01:
             cloudflare:
