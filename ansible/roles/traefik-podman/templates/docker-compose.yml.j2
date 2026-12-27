@@ -29,8 +29,9 @@ services:
       - "--entrypoints.web.http.redirections.entryPoint.permanent=true"
 {% endif %}
       - "--entrypoints.websecure.address=:443"
-{% if traefik_forwarded_headers_trusted_ips | length > 0 %}
-      - "--entrypoints.websecure.forwardedheaders.trustedips={{ traefik_forwarded_headers_trusted_ips | join(',') }}"
+{% if traefik_trusted_proxy_ips | length > 0 %}
+      - "--entrypoints.websecure.forwardedheaders.trustedips={{ traefik_trusted_proxy_ips | join(',') }}"
+      - "--entrypoints.websecure.proxyprotocol.trustedips={{ traefik_trusted_proxy_ips | join(',') }}"
 {% endif %}
       - "--providers.docker"
       - "--providers.docker.endpoint=unix:///var/run/podman/podman.sock"

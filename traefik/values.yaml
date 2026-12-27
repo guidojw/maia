@@ -1,6 +1,8 @@
 global:
   # Host of the Traefik dashboard certificate.
   ingressHost: ""
+  # LAN ranges to allow access to services with the lan-only middleware.
+  lanRanges: []
   # Hosts routed to the legacy Traefik.
   legacyUrls: []
   # Podman host (polyxo) whose containers Traefik discovers.
@@ -41,6 +43,9 @@ traefik:
       plugin-rewritebody:
         moduleName: github.com/traefik/plugin-rewritebody
         version: v0.3.1
+      traefik-real-ip:
+        moduleName: github.com/zekihan/traefik-real-ip
+        version: v0.5.0
 
   ingressRoute:
     dashboard:
@@ -55,6 +60,7 @@ traefik:
       - websecure
       # -- Additional ingressRoute middlewares (e.g. for authentication)
       middlewares:
+      - name: lan-only
       - name: dashboard-auth
       # -- TLS options (e.g. secret containing certificate)
       tls:
@@ -93,6 +99,8 @@ traefik:
         default: true
     web:
       http:
+        middlewares:
+        - traefik-real-ip@kubernetescrd
         redirections:
           # -- Port Redirections
           # Added in 2.2, one can make permanent redirects via entrypoints.
@@ -102,36 +110,19 @@ traefik:
             to: websecure
             scheme: https
             permanent: true
-    websecure:
       forwardedHeaders:
-          # -- Trust forwarded headers information (X-Forwarded-*).
+        # -- Trust forwarded headers information (X-Forwarded-*).
         trustedIPs:
-        # Local
         - 192.168.1.0/24
-        - 172.23.0.0/16
-        # Cloudflare
-        - 173.245.48.0/20
-        - 103.21.244.0/22
-        - 103.22.200.0/22
-        - 103.31.4.0/22
-        - 141.101.64.0/18
-        - 108.162.192.0/18
-        - 190.93.240.0/20
-        - 188.114.96.0/20
-        - 197.234.240.0/22
-        - 198.41.128.0/17
-        - 162.158.0.0/15
-        - 104.16.0.0/13
-        - 104.24.0.0/14
-        - 172.64.0.0/13
-        - 131.0.72.0/22
-        - 2400:cb00::/32
-        - 2606:4700::/32
-        - 2803:f800::/32
-        - 2405:b500::/32
-        - 2405:8100::/32
-        - 2a06:98c0::/29
-        - 2c0f:f248::/32
+    websecure:
+      http:
+        # -- See [upstream documentation](https://doc.traefik.io/traefik/reference/install-configuration/entrypoints/#httpmiddlewares)
+        middlewares:
+        - traefik-real-ip@kubernetescrd
+      forwardedHeaders:
+        # -- Trust forwarded headers information (X-Forwarded-*).
+        trustedIPs:
+        - 192.168.1.0/24
 
   service:
     # -- Additional annotations applied to both TCP and UDP services (e.g. for cloud provider specific config)
@@ -140,6 +131,7 @@ traefik:
     # -- Additional entries here will be added to the Service [spec](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#servicespec-v1-core).
     # Cannot contain selector or ports entries.
     spec:
+      externalTrafficPolicy: Local
       externalIPs:
       - 192.168.1.250
 
@@ -178,6 +170,56 @@ traefik:
         prefixes:
         - /api
 
+  - apiVersion: traefik.io/v1alpha1
+    kind: Middleware
+    metadata:
+      name: real-ip
+    spec:
+      plugin:
+        traefik-real-ip:
+          trustLocal: false
+          trustCloudFlare: false
+          trustedIPs:
+          - 192.168.1.20/32
+
+  - |
+    apiVersion: traefik.io/v1alpha1
+    kind: Middleware
+    metadata:
+      name: lan-only
+    spec:
+      ipAllowList:
+        {{- if .Values.global.lanRanges }}
+        sourceRange:
+        {{- range .Values.global.lanRanges }}
+        - {{ . | quote }}
+        {{- end }}
+        {{- else }}
+        sourceRange: []
+        {{- end }}
+        ipStrategy:
+          excludedIPs:
+          - 192.168.1.20
+
+  - |
+    apiVersion: traefik.io/v1alpha1
+    kind: MiddlewareTCP
+    metadata:
+      name: lan-only-tcp
+    spec:
+      ipAllowList:
+        {{- if .Values.global.lanRanges }}
+        sourceRange:
+        {{- range .Values.global.lanRanges }}
+        - {{ . | quote }}
+        {{- end }}
+        {{- else }}
+        sourceRange: []
+        {{- end }}
+        ipStrategy:
+          excludedIPs:
+          - 192.168.1.20
+
   - apiVersion: v1
     kind: Service
     metadata:
@@ -197,6 +239,8 @@ traefik:
       - websecure
       routes:
       - match: "{{ include \"traefik.tcpRouterRule\" .Values.global.legacyUrls }}"
+        middlewares:
+        - name: lan-only-tcp
         services:
         - name: legacy-traefik-https
           port: 443

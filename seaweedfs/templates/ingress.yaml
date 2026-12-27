@@ -9,6 +9,9 @@ spec:
   routes:
     - match: Host(`{{ .Values.seaweedfs.ingressHost }}`)
       kind: Rule
+      middlewares:
+      - name: lan-only
+        namespace: traefik
       services:
       - name: seaweedfs-admin
         port: 23646

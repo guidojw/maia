@@ -416,10 +416,10 @@ http:
     - <address of polyxo>
 ```
 
-Maia cannot add headers, so by default polyxo sees the address of maia as the client and replaces `X-Forwarded-For` with it. To keep the client address that a proxy in front of maia, such as a Cloudflare tunnel, put in the header, trust maia's address on the HTTPS entrypoint of polyxo:
+Because maia uses TLS passthrough, it cannot decrypt traffic to inject HTTP `X-Forwarded-*` headers—so by default polyxo sees maia's IP as the client and overwrites `X-Forwarded-For`. Trusting maia's address on polyxo's HTTPS entrypoint enables PROXY Protocol and preserves upstream forwarded headers (such as from a Cloudflare Tunnel in front of maia):
 
 ```yaml
-traefik_forwarded_headers_trusted_ips:
+traefik_trusted_proxy_ips:
   - <address of maia that polyxo sees>
 ```
 

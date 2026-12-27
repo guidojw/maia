@@ -66,6 +66,7 @@ services:
       - "traefik.http.routers.pihole.rule=Host(`{{ pihole_host }}`)"
       - "traefik.http.routers.pihole.entrypoints=websecure"
       - "traefik.http.routers.pihole.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.pihole.middlewares=lan-only@file"
       - "traefik.docker.network=podman1"
       - "traefik.http.services.pihole.loadbalancer.server.port=80"
 {% if pihole_macvlan %}
@@ -76,6 +77,7 @@ services:
       - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.routers.pihole.entrypoints=websecure"
       - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.routers.pihole.tls.passthrough=true"
       - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.services.pihole.loadbalancer.server.port={{ traefik_https_port | default(443) }}"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.services.pihole.loadbalancer.proxyprotocol.version=2"
 {% endif %}
 
 networks:

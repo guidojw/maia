@@ -1,6 +1,6 @@
 ---
-# Addresses whose X-Forwarded-* headers the HTTPS entrypoint trusts, such as the address of maia on eth0
-traefik_forwarded_headers_trusted_ips: []
+# Addresses of trusted upstream proxies (such as maia) for X-Forwarded-* headers and PROXY Protocol. Empty trusts none.
+traefik_trusted_proxy_ips: []
 # Hosts routed to something that is not a container, such as a VM, with a name, host, address and optional port, for example:
 # traefik_routes:
 #   - name: homeassistant
@@ -8,6 +8,8 @@ traefik_forwarded_headers_trusted_ips: []
 #     address: <address of the VM>
 #     port: 8123
 traefik_routes: []
+# LAN ranges to allow access to services with the lan-only middleware. Empty allows none.
+traefik_lan_ranges: []
 # Lego DNS provider for the certificates, empty uses the HTTP challenge. For TransIP:
 # traefik_acme_dns_provider: transip
 # traefik_acme_env:

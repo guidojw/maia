@@ -1,0 +1,8 @@
+http:
+  middlewares:
+    lan-only:
+      ipAllowList:
+        sourceRange:
+{% for range in traefik_lan_ranges %}
+          - "{{ range }}"
+{% endfor %}
