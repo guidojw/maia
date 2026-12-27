@@ -21,6 +21,7 @@ services:
       - "traefik.http.routers.whoami.rule=Host(`{{ whoami_host }}`)"
       - "traefik.http.routers.whoami.entrypoints=websecure"
       - "traefik.http.routers.whoami.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.whoami.middlewares=lan-only@file"
       - "traefik.docker.network=podman1"
       - "traefik.http.services.whoami.loadbalancer.server.port=8080"
       # The same route for maia's Traefik, which reads it from traefik-kop. This host's Traefik ignores these labels.
@@ -30,6 +31,7 @@ services:
       - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.routers.whoami.entrypoints=websecure"
       - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.routers.whoami.tls.passthrough=true"
       - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.services.whoami.loadbalancer.server.port={{ traefik_https_port | default(443) }}"
+      - "{{ traefik_kop_prefix | default('kop.maia') }}.traefik.tcp.services.whoami.loadbalancer.proxyprotocol.version=2"
 
 networks:
   podman1:

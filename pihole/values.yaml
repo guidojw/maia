@@ -228,6 +228,9 @@ pihole:
       routes:
       - match: Host(`{{ .Values.ingressHost }}`)
         kind: Rule
+        middlewares:
+        - name: lan-only
+          namespace: traefik
         services:
         - name: pihole-web
           port: 80

@@ -93,6 +93,14 @@
     state: absent
   when: traefik_routes | length == 0
 
+- name: Deploy the middlewares of Traefik
+  ansible.builtin.template:
+    src: middlewares.yml.j2
+    dest: "{{ traefik_home }}/dynamic/middlewares.yml"
+    mode: '0644'
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+
 - name: Display Traefik status
   ansible.builtin.debug:
     msg: "Traefik deployed at http://{{ ansible_default_ipv4.address }}:{{ traefik_dashboard_port }}/dashboard/"
