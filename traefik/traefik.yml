@@ -7,6 +7,9 @@ entryPoints:
       trustedIPs:
         - <ip>
 
+  traefik:
+    address: :8081
+
 providers:
   providersThrottleDuration: 2s
   docker:
@@ -17,8 +20,11 @@ providers:
   file:
     directory: dynamic
 
+accessLog: {}
+
 api:
   dashboard: true
+  insecure: true
   debug: true
 
 experimental:
@@ -33,7 +39,6 @@ log:
 certificatesResolvers:
   default:
     acme:
-      email: <email>
       storage: acme.json
-      httpChallenge:
-        entryPoint: http
+      dnsChallenge:
+        provider: cloudflare

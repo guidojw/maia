@@ -188,31 +188,6 @@ traefik:
       ports:
       - port: 443
 
-  - apiVersion: v1
-    kind: Service
-    metadata:
-      name: legacy-traefik-http
-    spec:
-      externalName: 192.168.1.20
-      type: ExternalName
-      ports:
-      - port: 80
-
-  - apiVersion: traefik.io/v1alpha1
-    kind: IngressRoute
-    metadata:
-      name: legacy-acme-forward
-    spec:
-      entryPoints:
-      - web
-      routes:
-      - kind: Rule
-        match: "({{ include \"traefik.httpRouterRule\" .Values.global.legacyUrls }}) && PathPrefix(`/.well-known/acme-challenge/`)"
-        priority: 1000
-        services:
-        - name: legacy-traefik-http
-          port:  80
-
   - apiVersion: traefik.io/v1alpha1
     kind: IngressRouteTCP
     metadata:
